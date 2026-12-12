@@ -67,7 +67,7 @@ impl TerminalState {
 pub extern "C" fn _start() -> ! {
     let _ = microsystem_user_rt::debug_write(b"[user] terminal service ELF entered EL0\n");
     let mut request = Message::new(protocol::GUI, gui::Operation::CreateWindow as u16);
-    request.words[..4].copy_from_slice(&[48, 56, 640, 430]);
+    request.words[..4].copy_from_slice(&[48, 65, 552, 270]);
     let mut reply = Message::new(protocol::GUI, 0);
     if microsystem_user_rt::ipc_call(boot_cap::GUI_TERMINAL_ENDPOINT, &request, &mut reply, 0)
         .is_err()
@@ -1171,12 +1171,7 @@ fn fs_request(
     request.words[2] = word2;
     request.caps[0] = boot_cap::GUI_TERMINAL_COMMANDS;
     let mut reply = Message::new(protocol::FILESYSTEM, 0);
-    let timeout = if operation == FsOperation::FormatImage {
-        120_000_000_000
-    } else {
-        5_000_000_000
-    };
-    let deadline = microsystem_user_rt::clock_now()?.saturating_add(timeout);
+    let deadline = microsystem_user_rt::clock_now()?.saturating_add(operation.request_timeout_ns());
     microsystem_user_rt::ipc_call(
         boot_cap::TERMINAL_FILESYSTEM_ENDPOINT,
         &request,

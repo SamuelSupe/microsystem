@@ -15,7 +15,10 @@ pub use sbi::{
     send_ipi_hart, set_timer, system_reset,
 };
 
-global_asm!(include_str!("boot.S"));
+global_asm!(
+    include_str!("boot.S"),
+    force_entry_irq = const cfg!(feature = "late-join-test") as u8,
+);
 global_asm!(include_str!("exception.S"));
 
 pub const PAGE_SIZE: usize = 4096;

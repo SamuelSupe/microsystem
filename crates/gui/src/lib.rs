@@ -3,15 +3,16 @@
 use microsystem_abi::{Status, gui};
 
 pub mod composition;
+pub mod damage;
 
 pub const MAX_WINDOWS: usize = 3 + gui::MAX_DYNAMIC_CLIENTS * gui::MAX_CLIENT_WINDOWS;
 pub const TITLE_BYTES: usize = 64;
-pub const TITLE_BAR_HEIGHT: i32 = 28;
-pub const TASKBAR_HEIGHT: i32 = 36;
+pub const TITLE_BAR_HEIGHT: i32 = gui::TITLE_HEIGHT as i32;
+pub const TASKBAR_HEIGHT: i32 = gui::DOCK_HEIGHT as i32;
 pub const MIN_WIDTH: i32 = 180;
 pub const MIN_HEIGHT: i32 = 120;
 pub const DESKTOP_ICON_SIZE: i32 = 64;
-pub const DESKTOP_ICON_TOP: i32 = 650;
+pub const DESKTOP_ICON_TOP: i32 = gui::HEIGHT as i32 - TASKBAR_HEIGHT + 8;
 
 #[derive(Clone, Copy)]
 pub struct DesktopIcon {
@@ -21,11 +22,11 @@ pub struct DesktopIcon {
 }
 
 pub const DESKTOP_ICONS: [DesktopIcon; 5] = [
-    desktop_icon(gui::Application::Terminal, 16, b"Terminal"),
-    desktop_icon(gui::Application::Files, 92, b"Files"),
-    desktop_icon(gui::Application::Monitor, 168, b"Monitor"),
-    desktop_icon(gui::Application::Reader, 864, b"Reader"),
-    desktop_icon(gui::Application::Editor, 940, b"Editor"),
+    desktop_icon(gui::Application::Terminal, 344, b"Terminal"),
+    desktop_icon(gui::Application::Files, 412, b"Files"),
+    desktop_icon(gui::Application::Monitor, 480, b"Monitor"),
+    desktop_icon(gui::Application::Reader, 548, b"Reader"),
+    desktop_icon(gui::Application::Editor, 616, b"Editor"),
 ];
 
 const fn desktop_icon(application: gui::Application, x: i32, label: &'static [u8]) -> DesktopIcon {
@@ -65,6 +66,7 @@ pub struct Window {
     pub client: u8,
     pub rect: gui::Rect,
     pub restore: gui::Rect,
+    maximized_before_minimize: bool,
     pub state: WindowState,
     pub title: [u8; TITLE_BYTES],
     pub title_len: u8,
@@ -87,6 +89,7 @@ impl Window {
             width: 0,
             height: 0,
         },
+        maximized_before_minimize: false,
         state: WindowState::Closed,
         title: [0; TITLE_BYTES],
         title_len: 0,
@@ -119,6 +122,9 @@ impl Desktop {
         rect: gui::Rect,
         title: &[u8],
     ) -> Result<u32, Status> {
+        if !valid_rect(rect) || core::str::from_utf8(title).is_err() {
+            return Err(Status::Invalid);
+        }
         if let Some(existing) = self
             .windows
             .iter()
@@ -129,7 +135,7 @@ impl Desktop {
         {
             self.remove_window(existing)?;
         }
-        if self.count == MAX_WINDOWS || !valid_rect(rect) || core::str::from_utf8(title).is_err() {
+        if self.count == MAX_WINDOWS {
             return Err(Status::Invalid);
         }
         let slot = self
@@ -144,6 +150,7 @@ impl Desktop {
             client,
             rect: clamp_rect(rect),
             restore: clamp_rect(rect),
+            maximized_before_minimize: false,
             state: WindowState::Normal,
             title: [0; TITLE_BYTES],
             title_len: utf8_prefix_len(title, TITLE_BYTES) as u8,
@@ -159,7 +166,9 @@ impl Desktop {
     }
 
     pub fn window(&self, id: u32) -> Option<&Window> {
-        self.windows.iter().find(|window| window.id == id)
+        self.windows
+            .iter()
+            .find(|window| id != 0 && window.id == id)
     }
 
     pub fn window_for_client(&self, client: u8) -> Option<&Window> {
@@ -186,7 +195,10 @@ impl Desktop {
         let slot = self
             .windows
             .iter()
-            .position(|window| window.id == id && window.state != WindowState::Closed)
+            .position(|window| {
+                window.id == id
+                    && matches!(window.state, WindowState::Normal | WindowState::Maximized)
+            })
             .ok_or(Status::NotFound)?;
         if let Some(position) = self.z_order[..self.count]
             .iter()
@@ -223,41 +235,76 @@ impl Desktop {
         Ok(())
     }
 
+    /// Absolute tablet axes arrive separately. Recompute both dimensions
+    /// from the same drag origin so a Y event does not undo the last X event.
+    pub fn drag_resize(
+        &mut self,
+        id: u32,
+        original: gui::Rect,
+        start: (i32, i32),
+        pointer: (i32, i32),
+    ) -> Result<(), Status> {
+        let width = original
+            .width
+            .saturating_add_signed(pointer.0.saturating_sub(start.0))
+            .min(gui::WIDTH.saturating_sub(original.x as u32));
+        let height = original
+            .height
+            .saturating_add_signed(pointer.1.saturating_sub(start.1))
+            .min((gui::HEIGHT - gui::DOCK_HEIGHT).saturating_sub(original.y as u32));
+        self.resize_window(id, width, height)
+    }
+
     pub fn action(&mut self, id: u32, action: gui::WindowAction) -> Result<(), Status> {
         let window = self.window_mut(id)?;
         match action {
-            gui::WindowAction::Minimize => window.state = WindowState::Minimized,
+            gui::WindowAction::Minimize => {
+                if window.state != WindowState::Minimized {
+                    window.maximized_before_minimize = window.state == WindowState::Maximized;
+                    window.state = WindowState::Minimized;
+                }
+            }
             gui::WindowAction::Maximize => {
                 if window.state == WindowState::Normal {
                     window.restore = window.rect;
                 }
-                window.rect = gui::Rect {
-                    x: 0,
-                    y: 0,
-                    width: gui::WIDTH,
-                    height: gui::HEIGHT - TASKBAR_HEIGHT as u32,
-                };
+                window.rect = gui::WORK_AREA;
                 window.state = WindowState::Maximized;
             }
             gui::WindowAction::Restore => {
-                window.rect = window.restore;
-                window.state = WindowState::Normal;
+                if window.state == WindowState::Minimized && window.maximized_before_minimize {
+                    window.rect = gui::WORK_AREA;
+                    window.state = WindowState::Maximized;
+                } else {
+                    window.rect = window.restore;
+                    window.state = WindowState::Normal;
+                }
             }
             gui::WindowAction::Close => window.state = WindowState::Closed,
         }
         if matches!(window.state, WindowState::Minimized | WindowState::Closed)
             && self.focused == Some(id)
         {
-            self.focused = None;
+            self.focus_topmost();
         }
         Ok(())
+    }
+
+    /// Bring an application to the front without changing its zoom level.
+    pub fn activate(&mut self, id: u32) -> Result<(), Status> {
+        if self.window(id).is_some_and(|window| {
+            matches!(window.state, WindowState::Closed | WindowState::Minimized)
+        }) {
+            self.action(id, gui::WindowAction::Restore)?;
+        }
+        self.focus(id)
     }
 
     pub fn remove_window(&mut self, id: u32) -> Result<(), Status> {
         let slot = self
             .windows
             .iter()
-            .position(|window| window.id == id)
+            .position(|window| id != 0 && window.id == id)
             .ok_or(Status::NotFound)?;
         let position = self.z_order[..self.count]
             .iter()
@@ -268,13 +315,24 @@ impl Desktop {
         self.z_order[self.count] = 0;
         self.windows[slot] = Window::EMPTY;
         if self.focused == Some(id) {
-            self.focused = self.z_order[..self.count].iter().rev().find_map(|entry| {
-                let window = &self.windows[*entry as usize];
-                matches!(window.state, WindowState::Normal | WindowState::Maximized)
-                    .then_some(window.id)
-            });
+            self.focus_topmost();
         }
         Ok(())
+    }
+
+    fn focus_topmost(&mut self) {
+        self.focused = self.z_order[..self.count].iter().rev().find_map(|entry| {
+            let window = &self.windows[*entry as usize];
+            matches!(window.state, WindowState::Normal | WindowState::Maximized)
+                .then_some(window.id)
+        });
+    }
+
+    /// Stable task order independent of changes in window stacking.
+    pub fn tasks(&self) -> impl Iterator<Item = &Window> {
+        self.windows
+            .iter()
+            .filter(|window| window.id != 0 && window.state != WindowState::Closed)
     }
 
     pub fn alt_tab(&mut self) -> Option<u32> {
@@ -325,7 +383,7 @@ impl Desktop {
     fn window_mut(&mut self, id: u32) -> Result<&mut Window, Status> {
         self.windows
             .iter_mut()
-            .find(|window| window.id == id)
+            .find(|window| id != 0 && window.id == id)
             .ok_or(Status::NotFound)
     }
 }
@@ -408,12 +466,11 @@ fn utf8_prefix_len(bytes: &[u8], limit: usize) -> usize {
 
 fn clamp_rect(mut rect: gui::Rect) -> gui::Rect {
     rect.width = rect.width.clamp(MIN_WIDTH as u32, gui::WIDTH);
-    rect.height = rect
-        .height
-        .clamp(MIN_HEIGHT as u32, gui::HEIGHT - TASKBAR_HEIGHT as u32);
+    rect.height = rect.height.clamp(MIN_HEIGHT as u32, gui::WORK_AREA.height);
     rect.x = rect.x.clamp(0, gui::WIDTH as i32 - rect.width as i32);
-    rect.y = rect
-        .y
-        .clamp(0, gui::HEIGHT as i32 - TASKBAR_HEIGHT - rect.height as i32);
+    rect.y = rect.y.clamp(
+        gui::WORK_AREA.y,
+        gui::HEIGHT as i32 - TASKBAR_HEIGHT - rect.height as i32,
+    );
     rect
 }

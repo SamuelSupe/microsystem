@@ -303,6 +303,58 @@ fn iterator_and_negative_numeric_for_preserve_order_and_direction() {
 }
 
 #[test]
+fn multiple_returns_and_active_temporary_closures_survive_collection() {
+    let outcome = run(r#"
+        function make(n)
+            return 1, function()
+                local i = 0
+                while i < 2000 do i = i + 1 end
+                return n + i
+            end
+        end
+        local tag, callback = make(42)
+        return tag, callback()
+    "#)
+    .expect("the second return value is still rooted");
+    assert_eq!(
+        outcome.values,
+        vec![Value::Integer(1), Value::Integer(2042)]
+    );
+    let outcome = run(r#"
+        function make(n)
+            return function()
+                local i = 0
+                while i < 2000 do i = i + 1 end
+                return i + n
+            end
+        end
+        return make(4)()
+    "#)
+    .expect("a running closure must survive even if no variable holds it");
+    assert_eq!(outcome.values, vec![Value::Integer(2004)]);
+}
+
+#[test]
+fn heap_limit_applies_before_the_next_host_side_effect() {
+    for source in [
+        r#"local a = "12345678" local b = a print(1)"#,
+        r#"local a = "12345678" local b = function() return a end print(1)"#,
+        r#"register_callback("12345678") local b = "a" print(1)"#,
+    ] {
+        let chunk = compile(source).unwrap();
+        let mut host = TestHost::default();
+        let result = Vm::new(&chunk, &mut host)
+            .with_limits(Limits {
+                heap_bytes: 8,
+                ..Limits::default()
+            })
+            .run();
+        assert_eq!(result.unwrap_err(), VmError::HeapLimit);
+        assert!(host.print_calls.borrow().is_empty());
+    }
+}
+
+#[test]
 fn reachable_closure_survives_mark_sweep_while_transients_are_reallocated() {
     let chunk = compile(
         r#"
@@ -580,7 +632,6 @@ fn service_gui_prelude_supports_set_callback_and_browser_asset_compiles() {
         "local query = string.find(url, \"?\", authority_start)",
         "local hash = string.find(url, \"#\", authority_start)",
         "if target_parts.origin ~= base_parts.origin then",
-        "resolve_url",
         "set_callback",
         "app:present()",
         "status:set_text(\"Loading \" + parsed.origin)",

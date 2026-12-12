@@ -68,8 +68,17 @@ impl Host for KernelHost {
     }
 
     fn call(&mut self, name: &str, arguments: &[Value]) -> Result<Vec<Value>, ErrorValue> {
+        self.call_with_deadline(name, arguments, u64::MAX)
+    }
+
+    fn call_with_deadline(
+        &mut self,
+        name: &str,
+        arguments: &[Value],
+        deadline_ns: u64,
+    ) -> Result<Vec<Value>, ErrorValue> {
         if name == "require" {
-            return self.require_module(arguments);
+            return self.require_module(arguments, deadline_ns);
         }
         if let Some(result) = microsystem_mica::stdlib::call(name, arguments) {
             return result;
@@ -144,11 +153,17 @@ impl Host for KernelHost {
                 if !(0..=60_000).contains(&duration) {
                     return Err(ErrorValue::new("argument", "sleep must be 0..60000 ms"));
                 }
-                let start = microsystem_user_rt::clock_now()
-                    .map_err(|status| host_status("time.sleep", status))?;
-                let deadline = start.saturating_add(duration as u64 * 1_000_000);
-                while microsystem_user_rt::clock_now().unwrap_or(deadline) < deadline {
-                    let _ = microsystem_user_rt::yield_now();
+                let sleep_error = |status| host_status("time.sleep", status);
+                let mut now = microsystem_user_rt::clock_now().map_err(sleep_error)?;
+                let deadline = now
+                    .saturating_add(duration as u64 * 1_000_000)
+                    .min(deadline_ns);
+                // The launcher can set the interrupt flag while this call is
+                // blocked. Check at its polling interval, without busy yielding.
+                while now < deadline && !self.interrupted() {
+                    microsystem_user_rt::sleep_until(deadline.min(now.saturating_add(20_000_000)))
+                        .map_err(sleep_error)?;
+                    now = microsystem_user_rt::clock_now().map_err(sleep_error)?;
                 }
                 Ok(Value::Bool(true))
             })()),
@@ -245,15 +260,18 @@ impl Host for KernelHost {
     }
 
     fn interrupted(&mut self) -> bool {
-        unsafe {
-            (*self.output.base.cast::<script::SessionHeaderV1>()).flags & script::FLAG_INTERRUPT
-                != 0
-        }
+        let header = self.output.base.cast::<script::SessionHeaderV1>();
+        let flags = unsafe { core::ptr::addr_of!((*header).flags).read_volatile() };
+        flags & script::FLAG_INTERRUPT != 0
     }
 }
 
 impl KernelHost {
-    fn require_module(&mut self, arguments: &[Value]) -> Result<Vec<Value>, ErrorValue> {
+    fn require_module(
+        &mut self,
+        arguments: &[Value],
+        deadline_ns: u64,
+    ) -> Result<Vec<Value>, ErrorValue> {
         let name = string_argument(arguments, 0)?;
         if let Some(module) = microsystem_mica::stdlib::module(name) {
             return Ok(alloc::vec![module]);
@@ -308,10 +326,11 @@ impl KernelHost {
                 .map_err(|_| ErrorValue::new("utf8", "module is not UTF-8").operation(&path))?;
             let chunk = compile(source)
                 .map_err(|error| ErrorValue::new("compile", error.message).operation(&path))?;
+            let remaining = deadline_ns.saturating_sub(self.now_ns());
             let outcome = Vm::new(&chunk, &mut *self)
                 .with_limits(Limits {
                     instructions: 1_000_000,
-                    timeout_ns: 2_000_000_000,
+                    timeout_ns: remaining.min(2_000_000_000),
                     ..Limits::default()
                 })
                 .run()
@@ -1625,8 +1644,10 @@ pub extern "C" fn _start(
                 host.output.write(b"\n");
                 unsafe { (*base.cast::<script::SessionHeaderV1>()).exit_status = 2 };
                 if notification != 0 {
-                    let _ =
-                        microsystem_user_rt::notification_signal(CapHandle(notification as u32), 1);
+                    let _ = microsystem_user_rt::notification_signal(
+                        CapHandle(notification as u32),
+                        script::EVENT_COMPLETE,
+                    );
                 }
                 microsystem_user_rt::exit(2);
             }
@@ -1650,7 +1671,10 @@ pub extern "C" fn _start(
             host.output.write(b"\n");
             unsafe { (*base.cast::<script::SessionHeaderV1>()).exit_status = 2 };
             if notification != 0 {
-                let _ = microsystem_user_rt::notification_signal(CapHandle(notification as u32), 1);
+                let _ = microsystem_user_rt::notification_signal(
+                    CapHandle(notification as u32),
+                    script::EVENT_COMPLETE,
+                );
             }
             microsystem_user_rt::exit(2);
         }
@@ -1729,7 +1753,10 @@ pub extern "C" fn _start(
     };
     unsafe { (*base.cast::<script::SessionHeaderV1>()).exit_status = status };
     if notification != 0 {
-        let _ = microsystem_user_rt::notification_signal(CapHandle(notification as u32), 1);
+        let _ = microsystem_user_rt::notification_signal(
+            CapHandle(notification as u32),
+            script::EVENT_COMPLETE,
+        );
     }
     let _ = microsystem_user_rt::debug_write(b"[mica] exiting=true\n");
     microsystem_user_rt::exit(status as u64)
@@ -1752,12 +1779,10 @@ fn run_repl(
         microsystem_user_rt::exit(1);
     }
     loop {
-        let bits = match microsystem_user_rt::notification_wait(notification, 0) {
-            Ok(bits) => bits,
-            Err(_) => microsystem_user_rt::exit(1),
-        };
-        if bits & script::EVENT_INPUT == 0 {
-            continue;
+        if microsystem_user_rt::notification_wait_masked(notification, script::EVENT_INPUT, 0)
+            .is_err()
+        {
+            microsystem_user_rt::exit(1);
         }
         microsystem_user_rt::fence();
         let session = unsafe { &mut *base.cast::<script::SessionHeaderV1>() };
@@ -1778,7 +1803,8 @@ fn run_repl(
             let _ = microsystem_user_rt::notification_signal(notification, script::EVENT_EXIT);
             microsystem_user_rt::exit(0);
         }
-        session.flags &= !script::FLAG_INTERRUPT;
+        // The launcher cleared the previous interrupt before signalling input.
+        // A new interrupt may already have arrived for this expression.
         if !source.is_empty() {
             match compile(source) {
                 Ok(chunk) => {

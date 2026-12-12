@@ -329,7 +329,9 @@ print("first argument", args.get(1))
 
 Useful runtime calls are `time.uptime()`, `time.sleep(milliseconds)`,
 `time.realtime()`, `sys.version()`, and `sys.stats()` when the session policy
-allows them.
+allows them. Sleep accepts 0 to 60000 milliseconds and counts toward the
+evaluation's time limit. In the serial REPL, Ctrl+C interrupts a sleeping
+expression. Other input stays queued for the next prompt.
 
 Important limits include:
 

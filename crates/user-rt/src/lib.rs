@@ -1,14 +1,12 @@
 #![no_std]
 
+pub mod gui_events;
+
 use microsystem_abi::{
     CapHandle, Message, ObjectType, Rights, Status, Syscall, SystemControlOperation, SystemStats,
 };
 
-#[cfg(any(
-    target_arch = "aarch64",
-    target_arch = "riscv64",
-    target_arch = "x86_64"
-))]
+#[cfg(target_os = "none")]
 mod allocator {
     use core::alloc::{GlobalAlloc, Layout};
     use core::ptr;
@@ -23,7 +21,9 @@ mod allocator {
     #[cfg(feature = "large-heap")]
     const END: usize = 0x0280_0000;
     static HEAD: AtomicUsize = AtomicUsize::new(0);
-    static INITIALIZED: AtomicBool = AtomicBool::new(false);
+    // Fixed-heap pages stay mapped until the task exits. Under the free-list
+    // lock only the tail block can extend this contiguous committed prefix.
+    static COMMITTED_END: AtomicUsize = AtomicUsize::new(START);
     static LOCKED: AtomicBool = AtomicBool::new(false);
 
     #[derive(Clone, Copy)]
@@ -82,9 +82,7 @@ mod allocator {
                     } else {
                         block_end
                     };
-                    if super::virtual_commit(current as u64, (committed_end - current) as u64)
-                        .is_err()
-                    {
+                    if !commit_through(committed_end) {
                         return ptr::null_mut();
                     }
                     let next = if keep_suffix { suffix } else { block.next };
@@ -199,11 +197,24 @@ mod allocator {
         Guard
     }
 
-    unsafe fn initialize() -> bool {
-        if INITIALIZED.load(Ordering::Acquire) {
+    fn commit_through(end: usize) -> bool {
+        let previous = COMMITTED_END.load(Ordering::Relaxed);
+        if end <= previous {
             return true;
         }
-        if super::virtual_commit(START as u64, 4096).is_err() {
+        let next = end.next_multiple_of(4096);
+        if super::virtual_commit(previous as u64, (next - previous) as u64).is_err() {
+            return false;
+        }
+        COMMITTED_END.store(next, Ordering::Relaxed);
+        true
+    }
+
+    unsafe fn initialize() -> bool {
+        if COMMITTED_END.load(Ordering::Relaxed) != START {
+            return true;
+        }
+        if !commit_through(START + 4096) {
             return false;
         }
         unsafe {
@@ -216,7 +227,6 @@ mod allocator {
             )
         };
         HEAD.store(START, Ordering::Release);
-        INITIALIZED.store(true, Ordering::Release);
         true
     }
 
@@ -268,11 +278,7 @@ mod allocator {
     }
 }
 
-#[cfg(any(
-    target_arch = "aarch64",
-    target_arch = "riscv64",
-    target_arch = "x86_64"
-))]
+#[cfg(target_os = "none")]
 #[global_allocator]
 static USER_ALLOCATOR: allocator::FreeList = allocator::FreeList;
 
@@ -475,6 +481,27 @@ pub unsafe fn privileged_probe() {
         target_arch = "x86_64"
     )))]
     core::hint::spin_loop();
+}
+
+/// Block this task until the monotonic deadline in nanoseconds. A deadline
+/// already reached, including zero, completes immediately.
+pub fn sleep_until(deadline: u64) -> Result<(), Status> {
+    wait_until(deadline, 0)
+}
+
+/// Wait for a synchronous call on any owned endpoint or the next maintenance
+/// deadline. No message is consumed. Poll the endpoints again on return.
+pub fn ipc_wait_until(deadline: u64) -> Result<(), Status> {
+    wait_until(deadline, microsystem_abi::SLEEP_WAKE_ON_IPC)
+}
+
+fn wait_until(deadline: u64, flags: u64) -> Result<(), Status> {
+    loop {
+        match status(unsafe { syscall(Syscall::SleepUntil, [deadline, flags, 0, 0, 0, 0]) }) {
+            Err(Status::Busy) => yield_now()?,
+            result => return result,
+        }
+    }
 }
 
 pub fn yield_now() -> Result<(), Status> {
@@ -894,7 +921,11 @@ pub fn network_interface_info(
 
 pub fn ipc_peer() -> Result<u64, Status> {
     let value = unsafe { syscall(Syscall::IpcPeer, [0; 6]) };
-    if value >= 0 { Ok(value as u64) } else { Err(status_error(value)) }
+    if value >= 0 {
+        Ok(value as u64)
+    } else {
+        Err(status_error(value))
+    }
 }
 
 pub fn random_fill(source: CapHandle, bytes: &mut [u8]) -> Result<(), Status> {
@@ -1038,13 +1069,32 @@ pub fn cap_delete(handle: CapHandle) -> Result<(), Status> {
 }
 
 pub fn notification_wait(notification: CapHandle, deadline: u64) -> Result<u64, Status> {
+    wait_for_bits(Syscall::NotificationWait, notification, deadline, 0)
+}
+
+/// Wait for and consume only the selected bits, leaving other subscribers' bits pending.
+/// The mask must be nonzero. A zero deadline waits indefinitely.
+pub fn notification_wait_masked(
+    notification: CapHandle,
+    mask: u64,
+    deadline: u64,
+) -> Result<u64, Status> {
+    wait_for_bits(
+        Syscall::NotificationWaitMasked,
+        notification,
+        deadline,
+        mask,
+    )
+}
+
+fn wait_for_bits(
+    operation: Syscall,
+    notification: CapHandle,
+    deadline: u64,
+    mask: u64,
+) -> Result<u64, Status> {
     loop {
-        let value = unsafe {
-            syscall(
-                Syscall::NotificationWait,
-                [notification.0 as u64, deadline, 0, 0, 0, 0],
-            )
-        };
+        let value = unsafe { syscall(operation, [notification.0 as u64, deadline, mask, 0, 0, 0]) };
         if value > 0 {
             return Ok(value as u64);
         }
@@ -1214,6 +1264,35 @@ pub fn ipc_poll_reply(reply: &mut Message) -> Result<(), Status> {
             [reply as *mut Message as u64, 0, 0, 0, 0, 0],
         )
     })
+}
+
+/// Consume one queued call without putting this server to sleep. A server must
+/// reply to an accepted call before receiving on any other endpoint.
+pub fn ipc_try_recv(endpoint: CapHandle, message: &mut Message) -> Result<(), Status> {
+    status(unsafe {
+        syscall(
+            Syscall::IpcTryRecv,
+            [
+                endpoint.0 as u64,
+                message as *mut Message as u64,
+                0,
+                0,
+                0,
+                0,
+            ],
+        )
+    })
+}
+
+/// Finish the current call without reserving another caller. ReplyRecv commits
+/// the reply before checking its receive deadline (zero means wait forever).
+pub fn ipc_reply(endpoint: CapHandle, reply: &Message) -> Result<(), Status> {
+    let mut unused = Message::new(0, 0);
+    match ipc_reply_recv(endpoint, reply, &mut unused, 1) {
+        Err(Status::TimedOut) => Ok(()),
+        Ok(()) => Err(Status::Fault),
+        Err(status) => Err(status),
+    }
 }
 
 pub fn ipc_recv(endpoint: CapHandle, message: &mut Message, deadline: u64) -> Result<(), Status> {

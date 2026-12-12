@@ -9,15 +9,16 @@ const MAX_WIDGETS: usize = 256;
 const MAX_CHILDREN: usize = 32;
 const DEFAULT_WIDTH: u32 = 420;
 const DEFAULT_HEIGHT: u32 = 260;
-const COLOR_BACKGROUND: u32 = 0x00f5_f8fb;
+const COLOR_BACKGROUND: u32 = 0x00f2_f6fc;
 const COLOR_PANEL: u32 = 0x00eb_f0f5;
 const COLOR_INPUT: u32 = 0x00ff_ffff;
-const COLOR_BUTTON: u32 = 0x00e7_ecf2;
-const COLOR_BORDER: u32 = 0x00c4_ced9;
-const COLOR_ACCENT: u32 = 0x0000_7aff;
-const COLOR_SELECTION: u32 = 0x00d9_eaff;
-const COLOR_TEXT: u32 = 0x001b_2733;
-const COLOR_MUTED: u32 = 0x006b_7785;
+const COLOR_BUTTON: u32 = 0x00e1_ebfd;
+const COLOR_BORDER: u32 = 0x00c6_d4e8;
+const COLOR_ACCENT: u32 = 0x0027_5ecd;
+const COLOR_SELECTION: u32 = 0x00da_e8ff;
+const COLOR_TEXT: u32 = 0x0019_2b45;
+const COLOR_MUTED: u32 = 0x0058_6b85;
+const LIST_ROW: u32 = 24;
 
 pub const PRELUDE: &str = r#"
 function __gui_set_root(self, root)
@@ -231,6 +232,10 @@ impl Widget {
         })
     }
 
+    fn visible_rows(&self) -> usize {
+        (self.rect.height.saturating_sub(8) / LIST_ROW).max(1) as usize
+    }
+
     fn interactive(&self) -> bool {
         matches!(
             self.kind,
@@ -377,7 +382,7 @@ impl GuiHost {
             .clamp(180, gui::WIDTH);
         let height = table_u32(spec, "height")
             .unwrap_or(DEFAULT_HEIGHT)
-            .clamp(120, gui::HEIGHT - 36);
+            .clamp(120, gui::WORK_AREA.height);
         let title = table_string(spec, "title").unwrap_or_else(|| "Mica".to_string());
         self.write_header_title(&title)?;
         let mut request = Message::new(protocol::GUI, gui::Operation::CreateWindow as u16);
@@ -507,6 +512,8 @@ impl GuiHost {
             })
             .take(MAX_CHILDREN)
             .collect();
+        let widget = self.widget_mut(id)?;
+        widget.selected = widget.selected.min(widget.items.len().saturating_sub(1));
         self.current.dirty = true;
         ok(Value::Bool(true))
     }
@@ -561,7 +568,11 @@ impl GuiHost {
             if let Some(event) = self.pop_event()? {
                 return self.dispatch(event);
             }
-            match microsystem_user_rt::notification_wait(self.notification, 0) {
+            match microsystem_user_rt::notification_wait_masked(
+                self.notification,
+                script::EVENT_GUI,
+                0,
+            ) {
                 Ok(_) => {}
                 Err(Status::Busy | Status::TimedOut) => {
                     let _ = microsystem_user_rt::yield_now();
@@ -589,7 +600,7 @@ impl GuiHost {
             x: 0,
             y: 0,
             width: self.current.width.saturating_sub(4),
-            height: self.current.height.saturating_sub(30),
+            height: self.current.height.saturating_sub(gui::TITLE_HEIGHT + 2),
         };
         self.layout(root, content)?;
         let mut bytes = Vec::new();
@@ -653,38 +664,17 @@ impl GuiHost {
         request.words[0] = self.current.id as u64;
         let reply = self.call_endpoint("gui.query_geometry", &request)?;
         self.current.width = (reply.words[2] as u32).clamp(180, gui::WIDTH);
-        self.current.height = (reply.words[3] as u32).clamp(120, gui::HEIGHT);
+        self.current.height = (reply.words[3] as u32).clamp(120, gui::WORK_AREA.height);
         Ok(())
     }
 
     fn pop_event(&mut self) -> Result<Option<gui::Event>, ErrorValue> {
-        let header = unsafe { &mut *self.event_base.cast::<gui::EventRingHeaderV1>() };
-        if header.magic != gui::EVENT_MAGIC
-            || header.version != gui::VERSION
-            || header.capacity as usize != gui::EVENT_CAPACITY
-            || header.head.saturating_sub(header.tail) > header.capacity as u32
-        {
-            return Err(ErrorValue::new("gui", "invalid GUI event ring"));
-        }
-        if header.tail == header.head {
-            return Ok(None);
-        }
-        microsystem_user_rt::fence();
-        let slot = header.tail % header.capacity as u32;
-        let pointer = unsafe {
-            self.event_base
-                .add(
-                    gui::EVENT_RING_HEADER_BYTES
-                        + slot as usize * core::mem::size_of::<gui::Event>(),
-                )
-                .cast::<gui::Event>()
-        };
-        let event = unsafe { core::ptr::read_volatile(pointer) };
-        header.tail = header.tail.wrapping_add(1);
-        let mut request = Message::new(protocol::GUI, gui::Operation::EventConsumed as u16);
-        request.words[0] = header.tail as u64;
-        self.call_endpoint("gui.event_consumed", &request)?;
-        Ok(Some(event))
+        // A release-store returns the slot to windowd without a round trip
+        // for each pointer axis, keystroke and text event.
+        let ring =
+            unsafe { microsystem_user_rt::gui_events::EventRing::from_page(self.event_base) };
+        ring.pop()
+            .map_err(|_| ErrorValue::new("gui", "invalid GUI event ring"))
     }
 
     fn dispatch(&mut self, event: gui::Event) -> Result<Vec<Value>, ErrorValue> {
@@ -703,7 +693,7 @@ impl GuiHost {
             }
             value if value == gui::EventKind::Configure as u16 => {
                 let next_width = event.words[2].clamp(180, gui::WIDTH);
-                let next_height = event.words[3].clamp(120, gui::HEIGHT);
+                let next_height = event.words[3].clamp(120, gui::WORK_AREA.height);
                 if next_width != self.current.width || next_height != self.current.height {
                     self.current.width = next_width;
                     self.current.height = next_height;
@@ -726,6 +716,7 @@ impl GuiHost {
                         id as u64,
                         b" delivered=true\n",
                     );
+                    self.current.dirty |= self.current.focused != Some(id);
                     self.current.focused = Some(id);
                     let widget = self.widget_mut(id)?;
                     kind = "click";
@@ -739,12 +730,11 @@ impl GuiHost {
                         callback = widget.on_change.clone().or(callback);
                         self.current.dirty = true;
                     } else if widget.kind == WidgetKind::List {
-                        let row = event.words[3]
-                            .saturating_sub(widget.rect.y.max(0) as u32)
-                            .saturating_sub(4)
-                            / 24;
-                        if (row as usize) < widget.items.len() {
-                            widget.selected = row as usize;
+                        let offset =
+                            (event.words[3] as i32 - widget.rect.y - 4).div_euclid(LIST_ROW as i32);
+                        let row = (widget.scroll + offset) as usize;
+                        if (offset as usize) < widget.visible_rows() && row < widget.items.len() {
+                            widget.selected = row;
                             callback = widget.on_select.clone().or(callback);
                             self.current.dirty = true;
                             kind = "select";
@@ -754,7 +744,24 @@ impl GuiHost {
                 }
             }
             value if value == gui::EventKind::PointerWheel as u16 => {
-                if let Some(id) = self.scroll_at(event.words[1] as i32, event.words[2] as i32) {
+                let (x, y) = (event.words[1] as i32, event.words[2] as i32);
+                if let Some(id) = self.hit_test(x, y).filter(|id| {
+                    self.widget(*id).is_ok_and(|w| {
+                        w.kind == WidgetKind::List && w.items.len() > w.visible_rows()
+                    })
+                }) {
+                    let widget = self.widget_mut(id)?;
+                    let limit = widget.items.len().saturating_sub(widget.visible_rows()) as i32;
+                    let next = widget
+                        .scroll
+                        .saturating_sub(event.words[0] as i32)
+                        .clamp(0, limit);
+                    if widget.scroll != next {
+                        widget.scroll = next;
+                        self.current.dirty = true;
+                    }
+                    kind = "scroll";
+                } else if let Some(id) = self.scroll_at(x, y) {
                     let limit = self.scroll_limit(id)?;
                     let widget = self.widget_mut(id)?;
                     widget.scroll = widget
@@ -903,6 +910,11 @@ impl GuiHost {
         let index = self.widget_index(id)?;
         self.widgets[index].rect = rect;
         let kind = self.widgets[index].kind;
+        if kind == WidgetKind::List {
+            let widget = &mut self.widgets[index];
+            let limit = widget.items.len().saturating_sub(widget.visible_rows()) as i32;
+            widget.scroll = widget.scroll.min(limit);
+        }
         if !matches!(
             kind,
             WidgetKind::Row | WidgetKind::Column | WidgetKind::Scroll
@@ -984,73 +996,38 @@ impl GuiHost {
 
     fn render_widget(&self, id: u32, output: &mut Vec<u8>) -> Result<(), ErrorValue> {
         let widget = self.widget(id)?;
+        if widget.rect.width == 0 || widget.rect.height == 0 {
+            return Ok(());
+        }
+        let focused = self.current.active && self.current.focused == Some(id);
         match widget.kind {
-            WidgetKind::Label => push_text(output, widget.rect, &widget.text, COLOR_TEXT)?,
+            WidgetKind::Label => push_text(
+                output,
+                widget.rect,
+                &widget.text,
+                COLOR_TEXT,
+                gui::TextStyle::Label,
+            )?,
             WidgetKind::Button => {
                 push_command(
                     output,
                     gui::CommandKind::FillRect,
                     widget.rect,
-                    COLOR_BUTTON,
-                    0,
+                    if focused { COLOR_ACCENT } else { COLOR_BUTTON },
+                    8,
                     &[],
                 )?;
-                push_command(
+                push_text(
                     output,
-                    gui::CommandKind::FillRect,
-                    gui::Rect {
-                        height: 2,
-                        ..widget.rect
-                    },
-                    0x00f8_fafd,
-                    0,
-                    &[],
+                    inset(widget.rect, 4),
+                    &widget.text,
+                    if focused { COLOR_INPUT } else { COLOR_ACCENT },
+                    gui::TextStyle::Button,
                 )?;
-                push_command(
-                    output,
-                    gui::CommandKind::StrokeRect,
-                    widget.rect,
-                    if self.current.active && self.current.focused == Some(id) {
-                        COLOR_ACCENT
-                    } else {
-                        COLOR_BORDER
-                    },
-                    if self.current.active && self.current.focused == Some(id) {
-                        2
-                    } else {
-                        1
-                    },
-                    &[],
-                )?;
-                push_text(output, inset(widget.rect, 8), &widget.text, COLOR_TEXT)?;
             }
             WidgetKind::TextInput => {
-                push_command(
-                    output,
-                    gui::CommandKind::FillRect,
-                    widget.rect,
-                    COLOR_INPUT,
-                    0,
-                    &[],
-                )?;
-                push_command(
-                    output,
-                    gui::CommandKind::StrokeRect,
-                    widget.rect,
-                    if self.current.active && self.current.focused == Some(id) {
-                        COLOR_ACCENT
-                    } else {
-                        COLOR_BORDER
-                    },
-                    if self.current.active && self.current.focused == Some(id) {
-                        2
-                    } else {
-                        1
-                    },
-                    &[],
-                )?;
-                let focused = self.current.active && self.current.focused == Some(id);
-                let text_rect = inset(widget.rect, 6);
+                push_field(output, widget.rect, focused)?;
+                let text_rect = inset(widget.rect, 8);
                 if focused && widget.selected_all {
                     push_command(
                         output,
@@ -1071,6 +1048,7 @@ impl GuiHost {
                     } else {
                         COLOR_TEXT
                     },
+                    gui::TextStyle::Field,
                 )?;
             }
             WidgetKind::Checkbox => {
@@ -1111,42 +1089,28 @@ impl GuiHost {
                 }
                 let text_rect = gui::Rect {
                     x: widget.rect.x + 28,
+                    width: widget.rect.width.saturating_sub(28),
                     ..widget.rect
                 };
-                push_text(output, text_rect, &widget.text, COLOR_TEXT)?;
+                push_text(
+                    output,
+                    text_rect,
+                    &widget.text,
+                    COLOR_TEXT,
+                    gui::TextStyle::Label,
+                )?;
             }
             WidgetKind::List => {
                 push_command(output, gui::CommandKind::SetClip, widget.rect, 0, 0, &[])?;
-                push_command(
-                    output,
-                    gui::CommandKind::FillRect,
-                    widget.rect,
-                    COLOR_INPUT,
-                    0,
-                    &[],
-                )?;
-                push_command(
-                    output,
-                    gui::CommandKind::StrokeRect,
-                    widget.rect,
-                    if self.current.active && self.current.focused == Some(id) {
-                        COLOR_ACCENT
-                    } else {
-                        COLOR_BORDER
-                    },
-                    if self.current.active && self.current.focused == Some(id) {
-                        2
-                    } else {
-                        1
-                    },
-                    &[],
-                )?;
-                for (index, item) in widget.items.iter().enumerate() {
+                push_field(output, widget.rect, focused)?;
+                let first = widget.scroll as usize;
+                let rows = widget.visible_rows();
+                for (index, item) in widget.items.iter().enumerate().skip(first).take(rows) {
                     let row = gui::Rect {
-                        x: widget.rect.x + 4,
-                        y: widget.rect.y + 4 + index as i32 * 24,
-                        width: widget.rect.width.saturating_sub(8),
-                        height: 22,
+                        x: widget.rect.x + 5,
+                        y: widget.rect.y + 4 + (index - first) as i32 * LIST_ROW as i32,
+                        width: widget.rect.width.saturating_sub(10),
+                        height: LIST_ROW - 2,
                     };
                     if index == widget.selected {
                         push_command(
@@ -1154,11 +1118,35 @@ impl GuiHost {
                             gui::CommandKind::FillRect,
                             row,
                             COLOR_SELECTION,
-                            0,
+                            5,
                             &[],
                         )?;
                     }
-                    push_text(output, row, item, COLOR_TEXT)?;
+                    let label = gui::Rect {
+                        x: row.x + 7,
+                        width: row.width.saturating_sub(14),
+                        ..row
+                    };
+                    push_text(output, label, item, COLOR_TEXT, gui::TextStyle::Field)?;
+                }
+                if widget.items.len() > rows && widget.rect.width > 14 && widget.rect.height >= 24 {
+                    let track = widget.rect.height as usize - 12;
+                    let size = (track * rows / widget.items.len()).max(10);
+                    let offset = (track - size) * first / (widget.items.len() - rows);
+                    let thumb = gui::Rect {
+                        x: widget.rect.x + widget.rect.width as i32 - 8,
+                        y: widget.rect.y + 6 + offset as i32,
+                        width: 3,
+                        height: size as u32,
+                    };
+                    push_command(
+                        output,
+                        gui::CommandKind::FillRect,
+                        thumb,
+                        COLOR_MUTED,
+                        1,
+                        &[],
+                    )?;
                 }
             }
             WidgetKind::Canvas => {
@@ -1561,7 +1549,11 @@ fn parse_canvas_commands(spec: &Value) -> Result<Vec<CanvasCommand>, ErrorValue>
             kind,
             rect,
             color: table_u32(value, "color").unwrap_or(COLOR_TEXT),
-            argument: table_u32(value, "thickness").unwrap_or(1),
+            argument: if kind == gui::CommandKind::StrokeRect {
+                table_u32(value, "thickness").unwrap_or(1)
+            } else {
+                0
+            },
             text,
         });
     }
@@ -1685,37 +1677,58 @@ fn text_input_display(widget: &Widget, focused: bool) -> Cow<'_, str> {
         return Cow::Borrowed(&widget.text);
     }
 
-    let visible_chars = (widget.rect.width.saturating_sub(12) / 16).max(1) as usize;
-    if widget.text.is_empty() {
-        let mut display = String::from("|");
-        display.extend(
-            widget
-                .placeholder
-                .chars()
-                .take(visible_chars.saturating_sub(1)),
-        );
-        return Cow::Owned(display);
-    }
-
+    let available = widget.rect.width.saturating_sub(16);
+    let width = |c: char| {
+        if c.is_ascii() {
+            gui::ASCII_ADVANCE
+        } else {
+            gui::WIDE_ADVANCE
+        }
+    };
     let cursor = widget.cursor.min(widget.text.len());
-    let cursor_chars = widget.text[..cursor].chars().count();
-    let show_ellipsis = visible_chars > 1 && cursor_chars >= visible_chars;
-    let before_capacity = visible_chars.saturating_sub(1 + if show_ellipsis { 1 } else { 0 });
-    let start_chars = cursor_chars.saturating_sub(before_capacity);
-    let start = widget
-        .text
-        .char_indices()
-        .nth(start_chars)
-        .map_or(0, |(index, _)| index);
-    let mut display = String::new();
-    if show_ellipsis && start > 0 {
-        display.push('…');
+    let mut left = cursor;
+    let mut space = available.saturating_sub(gui::ASCII_ADVANCE);
+    for (i, ch) in widget.text[..cursor].char_indices().rev() {
+        if width(ch) > space {
+            break;
+        }
+        space -= width(ch);
+        left = i;
     }
-    display.push_str(&widget.text[start..cursor]);
+    let mut display = String::new();
+    if left > 0 && available >= gui::WIDE_ADVANCE + gui::ASCII_ADVANCE * 2 {
+        while space < gui::WIDE_ADVANCE && left < cursor {
+            let ch = widget.text[left..].chars().next().unwrap();
+            space += width(ch);
+            left += ch.len_utf8();
+        }
+        display.push_str("..");
+    }
+    display.push_str(&widget.text[left..cursor]);
     display.push('|');
-    let remaining = visible_chars.saturating_sub(display.chars().count());
-    display.extend(widget.text[cursor..].chars().take(remaining));
+    if widget.text.is_empty() {
+        display.push_str(&widget.placeholder);
+    } else {
+        display.push_str(&widget.text[cursor..]);
+    }
     Cow::Owned(display)
+}
+
+fn push_field(output: &mut Vec<u8>, rect: gui::Rect, focused: bool) -> Result<(), ErrorValue> {
+    let (border, thickness) = if focused {
+        (COLOR_ACCENT, 2)
+    } else {
+        (COLOR_BORDER, 1)
+    };
+    push_command(output, gui::CommandKind::FillRect, rect, border, 8, &[])?;
+    push_command(
+        output,
+        gui::CommandKind::FillRect,
+        inset(rect, thickness),
+        COLOR_INPUT,
+        8 - thickness,
+        &[],
+    )
 }
 
 fn push_text(
@@ -1723,13 +1736,14 @@ fn push_text(
     rect: gui::Rect,
     text: &str,
     color: u32,
+    style: gui::TextStyle,
 ) -> Result<(), ErrorValue> {
     push_command(
         output,
         gui::CommandKind::Text,
         rect,
         color,
-        0,
+        style as u32,
         text.as_bytes(),
     )
 }
@@ -1742,6 +1756,9 @@ fn push_command(
     argument: u32,
     payload: &[u8],
 ) -> Result<(), ErrorValue> {
+    if rect.width == 0 || rect.height == 0 {
+        return Ok(());
+    }
     let bytes = core::mem::size_of::<gui::DrawCommand>().saturating_add(payload.len());
     if output.len().saturating_add(bytes) > gui::COMMAND_PAYLOAD_BYTES {
         return Err(ErrorValue::new("limit", "GUI display list exceeds 64 KiB"));

@@ -87,8 +87,6 @@ qemu_pid=""
 qemu_pgid=""
 serial_fd=""
 counter_fixture_dir="$repo_root/target/gui-mica-fixture.$$"
-counter_image_backup="$repo_root/target/gui-mica-image-backup.$$"
-counter_image_backed_up=0
 browser_fixture_dir="$repo_root/target/gui-browser-fixture.$$"
 browser_fixture_log="$browser_fixture_dir/server.log"
 browser_fixture_saved_log="$repo_root/target/gui-browser-fixture.log"
@@ -125,14 +123,6 @@ cleanup() {
   fi
   rm -f "$qmp_socket"
   rm -f "$serial_fifo"
-  if [[ "$counter_image_backed_up" == 1 && -f "$counter_image_backup" ]]; then
-    cp "$counter_image_backup" "$image_path" || true
-    if ! cmp -s "$counter_image_backup" "$image_path"; then
-      echo "gui-qemu: restored MFS1 image differs from backup" >&2
-      status=1
-    fi
-    rm -f "$counter_image_backup"
-  fi
   if [[ -f "$browser_fixture_log" ]]; then
     cp "$browser_fixture_log" "$browser_fixture_saved_log" || status=1
   fi
@@ -143,12 +133,12 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-# Install a short-lived Counter script into the test image.  The image is
-# restored by cleanup, so the GUI gate never leaves test data in the caller's
-# MFS1 artifact.
+# All fixtures and guest writes stay on a disposable image even if the
+# runner is interrupted before its EXIT trap can run.
 mkdir -p "$counter_fixture_dir"
-cp "$image_path" "$counter_image_backup"
-counter_image_backed_up=1
+cp "$image_path" "$counter_fixture_dir/disk.img"
+image_path="$counter_fixture_dir/disk.img"
+export MICROSYSTEM_DISK_PATH="$image_path"
 cat >"$counter_fixture_dir/counter.mica" <<'MICA'
 --!mica 1
 --!allow gui.window
@@ -214,7 +204,7 @@ fi
 
 # Install the production Mica Editor and a two-line CRLF fixture. The guest
 # editor reloads this same path after saving, so its visible document crop is
-# the persistence assertion; cleanup restores the original image afterward.
+# the persistence assertion on the same disposable disk.
 editor_source="$repo_root/assets/mica/editor.mica"
 if [[ ! -f "$editor_source" ]]; then
   echo "gui-qemu: editor asset is missing: $editor_source" >&2
@@ -367,13 +357,12 @@ fi
 python3 - "$qmp_socket" "$pre_screenshot_file" "$screenshot_file" "$log_file" "$serial_fifo" "$timeout_seconds" "$browser_fixture_log" "$browser_http_port" >"$qmp_log" <<'PY'
 import json
 import atexit
+from scripts.gui_pixels import decode, crop_crc, normalize_capture, pixel
 import re
 import socket
-import struct
 import subprocess
 import sys
 import time
-import zlib
 
 socket_path, pre_screenshot_path, screenshot_path, serial_log, serial_fifo_path, timeout_value, browser_fixture_log, browser_http_port = sys.argv[1:]
 counter_pre_path = screenshot_path.rsplit(".", 1)[0] + "-mica-pre.png"
@@ -397,7 +386,7 @@ alt_tab_marker = b"[gui] keyboard+tablet input routed focus=true drag=true alt-t
 terminal_command_marker = b"[gui] terminal command executed name=uptime output=true"
 mica_registered_marker = b"[gui] mica client registered command=65536 event=4096 endpoint-isolated=true"
 mica_presented_marker = b"[mica] gui presented widgets=true atomic=true isolated=true"
-fatal_markers = (b"[panic]", b"DMA fault")
+fatal_markers = (b"[panic]", b"DMA fault", b"[block] DMA completion timeout")
 mica_process = None
 mica_process2 = None
 mica_process3 = None
@@ -503,7 +492,7 @@ def wait_for_marker(marker, description):
             with open(serial_log, "rb") as serial:
                 contents = serial.read()
                 if any(fatal in contents for fatal in fatal_markers):
-                    raise RuntimeError("fatal panic/DMA fault appeared in GUI serial log")
+                    raise RuntimeError("panic, DMA fault or block timeout in GUI serial log")
                 if marker in contents:
                     return
         except FileNotFoundError:
@@ -522,7 +511,7 @@ def wait_for_marker_count(marker, count, description):
             with open(serial_log, "rb") as serial:
                 contents = serial.read()
                 if any(fatal in contents for fatal in fatal_markers):
-                    raise RuntimeError("fatal panic/DMA fault appeared in GUI serial log")
+                    raise RuntimeError("panic, DMA fault or block timeout in GUI serial log")
                 if contents.count(marker) >= count:
                     return
         except FileNotFoundError:
@@ -558,7 +547,7 @@ def wait_for_browser_request(path, count, description):
             return
         serial = serial_contents()
         if any(fatal in serial for fatal in fatal_markers):
-            raise RuntimeError("fatal panic/DMA fault appeared in GUI serial log")
+            raise RuntimeError("panic, DMA fault or block timeout in GUI serial log")
         time.sleep(0.05)
     collect_all_mica_output(terminate=True)
     raise RuntimeError(f"{description} fixture request did not arrive")
@@ -577,7 +566,10 @@ def wait_for_serial_completion(cursor, description):
         contents = serial_contents()
         tail = contents[cursor:]
         if any(fatal in contents for fatal in fatal_markers):
-            raise RuntimeError("fatal panic/DMA fault appeared in GUI serial log")
+            raise RuntimeError("panic, DMA fault or block timeout in GUI serial log")
+        failure = re.search(rb"mica: pid=[0-9]+ status=(-?[1-9][0-9]*)", tail)
+        if failure:
+            raise RuntimeError(f"{description} exited with status {int(failure.group(1))}")
         if pattern.search(tail) and b"micro> " in tail:
             return len(contents)
         time.sleep(0.05)
@@ -667,35 +659,46 @@ def pointer_move(x, y):
         ]
     }
 
-def screenshot_bytes(path):
-    try:
-        with open(path, "rb") as image:
-            return image.read()
-    except FileNotFoundError:
-        return b""
+def client_crc(path):
+    # The monitor and clock keep updating even if the application is stuck.
+    # Restrict comparisons to the Reader/Editor content, with the pointer parked outside.
+    return crop_crc(decode(path), 84, 106, 820, 678)
 
-def wait_for_screenshot_change(stream, command_prefix, path, previous, description):
-    # Mica emits its public Present marker only once per session.  Polling a
-    # fresh QMP screendump until its bytes differ supplies an observable
-    # redraw boundary for later callbacks without inventing a second service
-    # marker; the fixture request-count assertion below rules out a network
-    # side effect while this redraw is observed.
+def wait_for_frame(stream, prefix, path, ready, description, area=(84, 106, 820, 678)):
+    # A Present can still show intermediate states such as a focused field
+    # or a loading message. Require the expected pixels and a settled client.
     deadline = time.monotonic() + float(timeout_value)
     sequence = 0
+    last = None
+    since = 0
+    cursor = len(serial_contents())
     while time.monotonic() < deadline:
-        send_command(
-            stream,
-            f"{command_prefix}-{sequence}",
-            "screendump",
-            {"filename": path},
-        )
-        current = screenshot_bytes(path)
-        if current and current != previous:
+        if re.search(rb"mica: pid=[0-9]+ status=-?[1-9][0-9]*", serial_contents()[cursor:]):
+            raise RuntimeError(f"{description} exited before rendering")
+        send_command(stream, f"{prefix}-{sequence}", "screendump", {"filename": path})
+        image = decode(path)
+        current = crop_crc(image, *area)
+        if current != last or not ready(image):
+            last = current
+            since = time.monotonic()
+        elif time.monotonic() - since >= 0.18:
             return current
         sequence += 1
-        time.sleep(0.05)
+        time.sleep(0.06)
     collect_all_mica_output(terminate=True)
-    raise RuntimeError(f"{description} screenshot redraw did not arrive")
+    raise RuntimeError(f"{description} completed frame did not arrive")
+
+def wait_for_screenshot_change(stream, command_prefix, path, previous, description):
+    return wait_for_frame(stream, command_prefix, path,
+        lambda image: crop_crc(image, 84, 106, 820, 678) != previous, description)
+
+def reader_row(image, y):
+    # Distinguish actual document text from the pale selection background.
+    return sum(pixel(image, x, row)[0] < 110 for x in range(108, 200)
+               for row in range(y - 9, y + 9)) > 60
+
+def reader_status(image):
+    return crop_crc(image, 84, 202, 530, 228)
 
 with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     sock.settimeout(5.0)
@@ -709,6 +712,9 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     if status != "running":
         raise RuntimeError(f"QMP query-status is not running: {status!r}")
     send_command(stream, "screendump-pre", "screendump", {"filename": pre_screenshot_path})
+    width, height, _ = decode(pre_screenshot_path)
+    if (width, height) != (1024, 768):
+        raise RuntimeError(f"expected the 1024x768 VirtIO desktop, got {width}x{height}")
     send_command(
         stream,
         "input-alt-tab",
@@ -723,7 +729,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         },
     )
     wait_for_marker(alt_tab_marker, "GUI input routed")
-    # Terminal starts at (48, 56) with a 640x430 client area.  Send a tablet
+    # Terminal starts at (48, 65) with a 552x270 window. Send a tablet
     # click in its body so this gate proves pointer focus, not only the
     # Alt-Tab shortcut.  QEMU's absolute tablet coordinates are 0..32767.
     send_command(
@@ -733,7 +739,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         {
             "events": [
                 {"type": "abs", "data": {"axis": "x", "value": 3200}},
-                {"type": "abs", "data": {"axis": "y", "value": 4200}},
+                {"type": "abs", "data": {"axis": "y", "value": 6100}},
                 {"type": "btn", "data": {"down": True, "button": "left"}},
                 {"type": "btn", "data": {"down": False, "button": "left"}},
             ]
@@ -882,7 +888,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                 "-i",
                 "build/ssh/id_ed25519",
                 "micro@127.0.0.1",
-                "mica --gui --timeout 60s --allow gui.window /mica/gui-counter.mica",
+                "mica --gui --timeout 600s --allow gui.window /mica/gui-counter.mica",
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -1063,7 +1069,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     time.sleep(0.3)
     minimized_path = screenshot_path.rsplit(".", 1)[0] + "-minimized.png"
     send_command(stream, "screendump-minimized", "screendump", {"filename": minimized_path})
-    send_command(stream, "input-counter-taskbar-restore", "input-send-event", tablet_click(480, 750))
+    send_command(stream, "input-counter-taskbar-restore", "input-send-event", tablet_click(510, 15))
     time.sleep(0.3)
     send_command(stream, "input-counter-stable-pointer", "input-send-event", {
         "events": [
@@ -1118,7 +1124,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     # Close the focused/topmost second window, wait for its endpoint and
     # process to be reclaimed, then force one pointer redraw of the first
     # window before taking the comparison screenshot.
-    send_command(stream, "input-second-close", "input-send-event", tablet_click(484, 85))
+    send_command(stream, "input-second-close", "input-send-event", tablet_click(90, 92))
     wait_for_endpoint_marker(
         b"[gui] mica client unregistered endpoint=", 1,
         "second Mica endpoint reclaim",
@@ -1148,7 +1154,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     )
     wait_for_marker_count(mica_registered_marker, 3, "three Mica client registrations")
     wait_for_marker_count(mica_presented_marker, 3, "three Mica client Presents")
-    send_command(stream, "input-reused-close", "input-send-event", tablet_click(484, 85))
+    send_command(stream, "input-reused-close", "input-send-event", tablet_click(90, 92))
     wait_for_marker_count(
         b"[gui] mica client unregistered endpoint=1 resources-reclaimed=true",
         2,
@@ -1209,13 +1215,17 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         "input-send-event",
         pointer_move(900, 700),
     )
-    send_command(stream, "screendump-browser-pre", "screendump", {"filename": browser_pre_path})
-    browser_pre_bytes = screenshot_bytes(browser_pre_path)
+    wait_for_frame(stream, "screendump-browser-pre", browser_pre_path,
+                   lambda image: reader_row(image, 272) and reader_row(image, 320),
+                   "Mica Reader initial document")
+    browser_initial = decode(browser_pre_path)
+    initial_status = reader_status(browser_initial)
+    initial_rows = crop_crc(browser_initial, 90, 238, 700, 275)
 
-    # The fixture puts the same-origin link on the third document row.  A
+    # The fixture puts the same-origin link on the third document row. A
     # fixed client-coordinate click is valid for the production 760x620
     # Reader geometry and is intentionally retained as evidence on failure.
-    send_command(stream, "input-browser-same-origin", "input-send-event", tablet_click(180, 256))
+    send_command(stream, "input-browser-same-origin", "input-send-event", tablet_click(180, 296))
     wait_for_browser_request("/next.html", 1, "Mica Reader same-origin navigation")
     send_command(
         stream,
@@ -1223,31 +1233,25 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         "input-send-event",
         pointer_move(900, 700),
     )
-    wait_for_screenshot_change(
-        stream,
-        "screendump-browser-link",
-        browser_link_path,
-        browser_pre_bytes,
-        "Mica Reader same-origin",
-    )
+    wait_for_frame(stream, "screendump-browser-link", browser_link_path,
+                   lambda image: reader_status(image) == initial_status
+                   and crop_crc(image, 90, 238, 700, 275) != initial_rows
+                   and reader_row(image, 296) and not reader_row(image, 320),
+                   "Mica Reader same-origin navigation")
 
     # The next page's third row is cross-origin.  It must redraw the status
     # error without causing a second network request.
-    send_command(stream, "input-browser-cross-origin", "input-send-event", tablet_click(180, 256))
+    send_command(stream, "input-browser-cross-origin", "input-send-event", tablet_click(180, 296))
     send_command(
         stream,
         "input-browser-cross-pointer",
         "input-send-event",
         pointer_move(900, 700),
     )
-    browser_link_bytes = screenshot_bytes(browser_link_path)
-    wait_for_screenshot_change(
-        stream,
-        "screendump-browser-cross",
-        browser_cross_path,
-        browser_link_bytes,
-        "Mica Reader cross-origin rejection",
-    )
+    wait_for_frame(stream, "screendump-browser-cross", browser_cross_path,
+                   lambda image: reader_status(image) != initial_status
+                   and reader_row(image, 296) and not reader_row(image, 320),
+                   "Mica Reader cross-origin rejection")
     browser_requests = browser_fixture_contents()
     if browser_requests.count(b"GET /index.html ") != 1:
         raise RuntimeError("Mica Reader fixture received an unexpected /index.html count")
@@ -1258,7 +1262,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     if b"evil.example" in browser_requests:
         raise RuntimeError("Mica Reader attempted a cross-origin request")
 
-    send_command(stream, "input-browser-close", "input-send-event", tablet_click(824, 85))
+    send_command(stream, "input-browser-close", "input-send-event", tablet_click(90, 84))
     wait_for_marker_count(
         browser_endpoint_unregistered_marker,
         browser_endpoint_unregistered_before + 1,
@@ -1317,7 +1321,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     editor_widget10_marker = b"[mica] gui pointer widget=10 delivered=true"
     send_command(stream, "input-editor-pre-pointer", "input-send-event", pointer_move(900, 700))
     send_command(stream, "screendump-editor-pre", "screendump", {"filename": editor_pre_path})
-    editor_pre_bytes = screenshot_bytes(editor_pre_path)
+    editor_pre_crc = client_crc(editor_pre_path)
 
     # The editor's second document row is centered near (180,200); the line
     # input is below the list and Apply is the first button in the footer.
@@ -1349,13 +1353,13 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     )
     send_command(stream, "input-editor-focused-pointer", "input-send-event", pointer_move(900, 700))
     send_command(stream, "screendump-editor-focused", "screendump", {"filename": editor_focused_path})
-    editor_focused_bytes = screenshot_bytes(editor_focused_path)
+    editor_focused_crc = client_crc(editor_focused_path)
     send_command(stream, "input-editor-append-suffix", "input-send-event", text_key_events("-edit"))
-    editor_typed_bytes = wait_for_screenshot_change(
+    editor_typed_crc = wait_for_screenshot_change(
         stream,
         "screendump-editor-typed",
         editor_typed_path,
-        editor_focused_bytes,
+        editor_focused_crc,
         "Mica Editor typed input",
     )
     editor_pointer_before_apply = serial_contents().count(editor_pointer_marker)
@@ -1376,10 +1380,10 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         stream,
         "screendump-editor-apply",
         editor_apply_path,
-        editor_typed_bytes,
+        editor_typed_crc,
         "Mica Editor Apply",
     )
-    editor_apply_bytes = screenshot_bytes(editor_apply_path)
+    editor_apply_crc = client_crc(editor_apply_path)
 
     editor_pointer_before_save = serial_contents().count(editor_pointer_marker)
     editor_widget10_before = serial_contents().count(editor_widget10_marker)
@@ -1399,10 +1403,10 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         stream,
         "screendump-editor-saved",
         editor_saved_path,
-        editor_apply_bytes,
+        editor_apply_crc,
         "Mica Editor Save",
     )
-    editor_saved_bytes = screenshot_bytes(editor_saved_path)
+    editor_saved_crc = client_crc(editor_saved_path)
 
     editor_pointer_before_reload = serial_contents().count(editor_pointer_marker)
     editor_widget9_before = serial_contents().count(editor_widget9_marker)
@@ -1422,7 +1426,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         stream,
         "screendump-editor-reload",
         editor_reload_path,
-        editor_saved_bytes,
+        editor_saved_crc,
         "Mica Editor Reload",
     )
 
@@ -1453,12 +1457,20 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         )
     if b"mica-editor saved path=/data/editor-note.txt" not in editor_serial_tail:
         raise RuntimeError("Mica Editor save marker did not arrive")
-    if b"atomic=true fsync=true" not in editor_serial_tail:
-        raise RuntimeError("Mica Editor save marker omitted atomic/fsync contract")
+    if b"bytes=44 atomic=true fsync=true" not in editor_serial_tail:
+        raise RuntimeError("Mica Editor save did not commit the expected 44-byte file")
+    # Read through a separate client after the editor exits. Status labels and
+    # a re-render alone cannot distinguish editing the wrong row or losing LF.
+    saved_cursor = len(serial_contents())
+    send_serial("cat /data/editor-note.txt")
+    wait_for_marker(b"Original second line-edit\r\n", "edited file readback")
+    saved_text = serial_contents()[saved_cursor:].replace(b"\r\n", b"\n")
+    if b"First editor line\nOriginal second line-edit\n" not in saved_text:
+        raise RuntimeError("Mica Editor readback lost text or changed the wrong row")
 
     # Exercise the fixed desktop Editor icon after the shell-launched Editor
     # has been reclaimed.  The original Counter window remains alive but does
-    # not cover the icon strip at y=650..714.  Init supplies the fixed
+    # not cover the dock at y=696..760.  Init supplies the fixed
     # /data/note.txt path and the exact gui/fs policy; windowd binds the
     # resulting dynamic client to Application::Editor (5).
     icon_editor_clicked_marker = b"[gui] desktop icon clicked application=5 launch-requested=true"
@@ -1485,11 +1497,11 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         "screendump",
         {"filename": icon_editor_pre_path},
     )
-    icon_editor_pre_bytes = screenshot_bytes(icon_editor_pre_path)
-    if not icon_editor_pre_bytes:
+    icon_editor_pre_crc = client_crc(icon_editor_pre_path)
+    if not icon_editor_pre_crc:
         raise RuntimeError("desktop Editor icon pre-launch screenshot is empty")
 
-    send_command(stream, "input-icon-editor-launch", "input-send-event", tablet_click(972, 682))
+    send_command(stream, "input-icon-editor-launch", "input-send-event", tablet_click(648, 724))
     wait_for_marker_count(
         icon_editor_clicked_marker,
         icon_editor_clicked_before + 1,
@@ -1533,8 +1545,8 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         "screendump",
         {"filename": icon_editor_active_path},
     )
-    icon_editor_active_bytes = screenshot_bytes(icon_editor_active_path)
-    if not icon_editor_active_bytes or icon_editor_active_bytes == icon_editor_pre_bytes:
+    icon_editor_active_crc = client_crc(icon_editor_active_path)
+    if not icon_editor_active_crc or icon_editor_active_crc == icon_editor_pre_crc:
         raise RuntimeError("desktop Editor icon launch did not change the screenshot")
 
     # A second click while the application is running must only focus/restore;
@@ -1543,7 +1555,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     icon_editor_launch_after_first = serial_contents().count(icon_editor_launch_marker)
     icon_editor_registered_after_first = serial_contents().count(mica_registered_marker)
     icon_editor_presented_after_first = serial_contents().count(mica_presented_marker)
-    send_command(stream, "input-icon-editor-duplicate", "input-send-event", tablet_click(972, 682))
+    send_command(stream, "input-icon-editor-duplicate", "input-send-event", tablet_click(648, 724))
     send_command(stream, "input-icon-editor-duplicate-pointer", "input-send-event", pointer_move(900, 700))
     time.sleep(0.4)
     if serial_contents().count(icon_editor_clicked_marker) != icon_editor_clicked_after_first:
@@ -1564,7 +1576,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         key_events(("alt", True), ("f9", True), ("f9", False), ("alt", False)),
     )
     time.sleep(0.2)
-    send_command(stream, "input-icon-editor-restore", "input-send-event", tablet_click(972, 682))
+    send_command(stream, "input-icon-editor-restore", "input-send-event", tablet_click(648, 724))
     send_command(stream, "input-icon-editor-restored-pointer", "input-send-event", pointer_move(900, 700))
     time.sleep(0.3)
     send_command(
@@ -1573,8 +1585,8 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         "screendump",
         {"filename": icon_editor_restored_path},
     )
-    icon_editor_restored_bytes = screenshot_bytes(icon_editor_restored_path)
-    if not icon_editor_restored_bytes:
+    icon_editor_restored_crc = client_crc(icon_editor_restored_path)
+    if not icon_editor_restored_crc:
         raise RuntimeError("desktop Editor icon restore screenshot is empty")
     if serial_contents().count(mica_registered_marker) != icon_editor_registered_after_first:
         raise RuntimeError("desktop Editor icon restore created another GUI session")
@@ -1617,7 +1629,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
     icon_editor_restart_fs_read_before = serial_contents().count(icon_editor_fs_read_marker)
     icon_editor_restart_unregistered_before = serial_contents().count(icon_editor_unregistered_marker)
     icon_editor_restart_exiting_before = serial_contents().count(icon_editor_exiting_marker)
-    send_command(stream, "input-icon-editor-restart", "input-send-event", tablet_click(972, 682))
+    send_command(stream, "input-icon-editor-restart", "input-send-event", tablet_click(648, 724))
     wait_for_marker_count(icon_editor_clicked_marker, icon_editor_restart_clicked_before + 1, "desktop Editor icon restart request")
     wait_for_marker_count(icon_editor_launch_marker, icon_editor_restart_launch_before + 1, "desktop Editor icon restart acceptance")
     wait_for_marker_count(icon_editor_endpoint_requested_marker, icon_editor_restart_requested_before + 1, "desktop Editor restart endpoint request")
@@ -1632,8 +1644,8 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
         "screendump",
         {"filename": icon_editor_restart_path},
     )
-    icon_editor_restart_bytes = screenshot_bytes(icon_editor_restart_path)
-    if not icon_editor_restart_bytes:
+    icon_editor_restart_crc = client_crc(icon_editor_restart_path)
+    if not icon_editor_restart_crc:
         raise RuntimeError("desktop Editor restart screenshot is empty")
     send_command(
         stream,
@@ -1652,22 +1664,21 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             "presents": serial_contents().count(mica_presented_marker) - icon_editor_presented_before,
             "reclaims": serial_contents().count(icon_editor_unregistered_marker) - icon_editor_unregistered_before,
             "screenshots": {
-                "pre_crc": f"{zlib.crc32(icon_editor_pre_bytes) & 0xffffffff:08x}",
-                "active_crc": f"{zlib.crc32(icon_editor_active_bytes) & 0xffffffff:08x}",
-                "restored_crc": f"{zlib.crc32(icon_editor_restored_bytes) & 0xffffffff:08x}",
-                "restart_crc": f"{zlib.crc32(icon_editor_restart_bytes) & 0xffffffff:08x}",
+                "pre_crc": icon_editor_pre_crc,
+                "active_crc": icon_editor_active_crc,
+                "restored_crc": icon_editor_restored_crc,
+                "restart_crc": icon_editor_restart_crc,
             },
         }
     }, sort_keys=True))
 
     # Finally close the original session at the restored window's close button
-    # (the first window keeps its original 420px width after the second/third
-    # sessions are reclaimed) and assert endpoint 0 reclamation.
+    # and assert endpoint 0 reclamation after the second/third sessions.
     send_command(
         stream,
         "input-first-close",
         "input-send-event",
-        tablet_click(484, 85),
+        tablet_click(90, 92),
     )
     wait_for_endpoint_marker(
         b"[gui] mica client unregistered endpoint=", 0,
@@ -1688,140 +1699,7 @@ with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
 
 collect_all_mica_output()
 
-with open(screenshot_path, "rb") as image:
-    data = image.read()
-
-source_format = "PNG"
-if data.startswith(b"P6"):
-    # QEMU 7.2's screendump command emits a binary PPM (P6), even when the
-    # filename uses a .png suffix.  Normalize it to PNG so the artifact has a
-    # stable format while retaining strict geometry/pixel checks below.
-    source_format = "PPM-P6"
-
-    def ppm_token(blob, index):
-        while index < len(blob):
-            if blob[index:index + 1] == b"#":
-                newline = blob.find(b"\n", index)
-                index = len(blob) if newline < 0 else newline + 1
-            elif blob[index:index + 1] in b" \t\r\n":
-                index += 1
-            else:
-                break
-        start = index
-        while index < len(blob) and blob[index:index + 1] not in b" \t\r\n":
-            index += 1
-        if start == index:
-            raise RuntimeError("truncated PPM header")
-        return blob[start:index], index
-
-    magic, cursor = ppm_token(data, 0)
-    width_token, cursor = ppm_token(data, cursor)
-    height_token, cursor = ppm_token(data, cursor)
-    maxval_token, cursor = ppm_token(data, cursor)
-    if magic != b"P6":
-        raise RuntimeError(f"unsupported screendump format: {magic!r}")
-    width = int(width_token)
-    height = int(height_token)
-    maxval = int(maxval_token)
-    while cursor < len(data) and data[cursor:cursor + 1] in b" \t\r\n":
-        cursor += 1
-    pixels = data[cursor:]
-    if maxval != 255 or len(pixels) < width * height * 3:
-        raise RuntimeError("truncated or unsupported PPM screendump")
-    pixels = pixels[:width * height * 3]
-
-    def png_chunk(kind, payload):
-        return (
-            struct.pack(">I", len(payload))
-            + kind
-            + payload
-            + struct.pack(">I", zlib.crc32(kind + payload) & 0xffffffff)
-        )
-
-    rows = b"".join(
-        b"\x00" + pixels[row * width * 3:(row + 1) * width * 3]
-        for row in range(height)
-    )
-    data = (
-        b"\x89PNG\r\n\x1a\n"
-        + png_chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-        + png_chunk(b"IDAT", zlib.compress(rows))
-        + png_chunk(b"IEND", b"")
-    )
-    with open(screenshot_path, "wb") as image:
-        image.write(data)
-
-if len(data) <= 64 or data[:8] != b"\x89PNG\r\n\x1a\n":
-    raise RuntimeError("screendump is not a non-empty PNG or PPM")
-
-offset = 8
-width = height = bit_depth = color_type = interlace = None
-compressed = bytearray()
-while offset + 12 <= len(data):
-    size = struct.unpack(">I", data[offset:offset + 4])[0]
-    kind = data[offset + 4:offset + 8]
-    chunk = data[offset + 8:offset + 8 + size]
-    offset += size + 12
-    if kind == b"IHDR":
-        width, height, bit_depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", chunk)
-    elif kind == b"IDAT":
-        compressed.extend(chunk)
-    elif kind == b"IEND":
-        break
-
-if (width, height) != (1024, 768) or bit_depth != 8 or interlace != 0:
-    raise RuntimeError(f"unexpected PNG geometry/format: {(width, height, bit_depth, interlace)}")
-channels = {2: 3, 6: 4}.get(color_type)
-if channels is None:
-    raise RuntimeError(f"unsupported PNG color type: {color_type}")
-raw = zlib.decompress(bytes(compressed))
-stride = width * channels
-expected = height * (stride + 1)
-if len(raw) != expected:
-    raise RuntimeError(f"unexpected PNG payload length: {len(raw)} != {expected}")
-
-def paeth(a, b, c):
-    estimate = a + b - c
-    pa, pb, pc = abs(estimate - a), abs(estimate - b), abs(estimate - c)
-    if pa <= pb and pa <= pc:
-        return a
-    if pb <= pc:
-        return b
-    return c
-
-previous = bytearray(stride)
-colors = set()
-cursor = 0
-for _ in range(height):
-    filter_type = raw[cursor]
-    encoded = raw[cursor + 1:cursor + 1 + stride]
-    cursor += stride + 1
-    row = bytearray(encoded)
-    for index in range(stride):
-        left = row[index - channels] if index >= channels else 0
-        up = previous[index]
-        up_left = previous[index - channels] if index >= channels else 0
-        if filter_type == 1:
-            row[index] = (row[index] + left) & 0xff
-        elif filter_type == 2:
-            row[index] = (row[index] + up) & 0xff
-        elif filter_type == 3:
-            row[index] = (row[index] + ((left + up) // 2)) & 0xff
-        elif filter_type == 4:
-            row[index] = (row[index] + paeth(left, up, up_left)) & 0xff
-        elif filter_type != 0:
-            raise RuntimeError(f"unsupported PNG filter: {filter_type}")
-    for x in range(0, width, 16):
-        start = x * channels
-        colors.add(tuple(row[start:start + channels]))
-        if len(colors) >= 2:
-            break
-    previous = row
-    if len(colors) >= 2:
-        break
-if len(colors) < 2:
-    raise RuntimeError("screendump pixels lack visible color diversity")
-print(json.dumps({"png": {"bytes": len(data), "width": width, "height": height, "colors_sampled": len(colors), "source_format": source_format}}, sort_keys=True))
+print(json.dumps({"png": normalize_capture(screenshot_path)}, sort_keys=True))
 PY
 
 python3 - "$pre_screenshot_file" "$screenshot_file" \
@@ -1850,9 +1728,7 @@ python3 - "$pre_screenshot_file" "$screenshot_file" \
   "$log_file" >>"$qmp_log" <<'PY'
 import json
 import re
-import struct
 import sys
-import zlib
 
 (
     pre_path,
@@ -1906,116 +1782,19 @@ if not (
         f"{partial_width}x{partial_height}+{partial_x},{partial_y}"
     )
 
-def ppm_token(blob, index):
-    while index < len(blob):
-        if blob[index:index + 1] == b"#":
-            newline = blob.find(b"\n", index)
-            index = len(blob) if newline < 0 else newline + 1
-        elif blob[index:index + 1] in b" \t\r\n":
-            index += 1
-        else:
-            break
-    start = index
-    while index < len(blob) and blob[index:index + 1] not in b" \t\r\n":
-        index += 1
-    if start == index:
-        raise RuntimeError("truncated PPM header")
-    return blob[start:index], index
-
-def decode(path):
-    data = open(path, "rb").read()
-    if data.startswith(b"P6"):
-        magic, cursor = ppm_token(data, 0)
-        width_token, cursor = ppm_token(data, cursor)
-        height_token, cursor = ppm_token(data, cursor)
-        maxval_token, cursor = ppm_token(data, cursor)
-        width, height, maxval = int(width_token), int(height_token), int(maxval_token)
-        while cursor < len(data) and data[cursor:cursor + 1] in b" \t\r\n":
-            cursor += 1
-        pixels = data[cursor:cursor + width * height * 3]
-        if magic != b"P6" or maxval != 255 or len(pixels) != width * height * 3:
-            raise RuntimeError(f"invalid PPM screenshot: {path}")
-        return width, height, pixels
-    if data[:8] != b"\x89PNG\r\n\x1a\n":
-        raise RuntimeError(f"unsupported screenshot format: {path}")
-    offset = 8
-    width = height = bit_depth = color_type = interlace = None
-    compressed = bytearray()
-    while offset + 12 <= len(data):
-        size = struct.unpack(">I", data[offset:offset + 4])[0]
-        if offset + size + 12 > len(data):
-            raise RuntimeError(f"truncated PNG: {path}")
-        kind = data[offset + 4:offset + 8]
-        chunk = data[offset + 8:offset + 8 + size]
-        offset += size + 12
-        if kind == b"IHDR":
-            width, height, bit_depth, color_type, _, _, interlace = struct.unpack(">IIBBBBB", chunk)
-        elif kind == b"IDAT":
-            compressed.extend(chunk)
-        elif kind == b"IEND":
-            break
-    channels = {2: 3, 6: 4}.get(color_type)
-    if (width, height, bit_depth, interlace) != (1024, 768, 8, 0) or channels is None:
-        raise RuntimeError(f"invalid PNG geometry/format: {path}")
-    raw = zlib.decompress(bytes(compressed))
-    stride = width * channels
-    if len(raw) != height * (stride + 1):
-        raise RuntimeError(f"invalid PNG payload: {path}")
-    previous = bytearray(stride)
-    pixels = bytearray()
-    def paeth(a, b, c):
-        estimate = a + b - c
-        pa, pb, pc = abs(estimate - a), abs(estimate - b), abs(estimate - c)
-        return a if pa <= pb and pa <= pc else (b if pb <= pc else c)
-    cursor = 0
-    for _ in range(height):
-        filter_type = raw[cursor]
-        row = bytearray(raw[cursor + 1:cursor + 1 + stride])
-        cursor += stride + 1
-        for index in range(stride):
-            left = row[index - channels] if index >= channels else 0
-            up = previous[index]
-            up_left = previous[index - channels] if index >= channels else 0
-            if filter_type == 1:
-                row[index] = (row[index] + left) & 0xff
-            elif filter_type == 2:
-                row[index] = (row[index] + up) & 0xff
-            elif filter_type == 3:
-                row[index] = (row[index] + ((left + up) // 2)) & 0xff
-            elif filter_type == 4:
-                row[index] = (row[index] + paeth(left, up, up_left)) & 0xff
-            elif filter_type != 0:
-                raise RuntimeError(f"unsupported PNG filter: {filter_type}")
-        pixels.extend(row)
-        previous = row
-    if channels == 4:
-        pixels = b"".join(pixels[index:index + 3] for index in range(0, len(pixels), 4))
-    return width, height, bytes(pixels)
-
-def pixel(image, x, y):
-    width, height, pixels = image
-    if not (0 <= x < width and 0 <= y < height):
-        raise RuntimeError(f"pixel out of range: {(x, y)}")
-    offset = (y * width + x) * 3
-    return tuple(pixels[offset:offset + 3])
-
-def row_color_count(image, y, color):
-    width, _, pixels = image
-    offset = y * width * 3
-    return sum(
-        tuple(pixels[offset + x * 3:offset + x * 3 + 3]) == color
-        for x in range(width)
-    )
+from scripts.gui_pixels import decode, crop_crc, row_color_count, pixel
 
 def terminal_text_rows(image):
     width, _, pixels = image
-    foreground = (0xd9, 0xe6, 0xf7)
+    foreground = (0xbc, 0xd1, 0xef)
     rows = set()
-    for y in range(100, 500):
-        for x in range(70, 700):
+    # Count text lines inside the terminal, excluding the logo, title, prompt
+    # and neighbouring windows. The text baseline advances by 19 pixels.
+    for y in range(110, 329):
+        for x in range(68, 582):
             offset = (y * width + x) * 3
             if tuple(pixels[offset:offset + 3]) == foreground:
-                rows.add(y)
+                rows.add((y - 110) // 19)
                 break
     return rows
 
@@ -2048,8 +1827,11 @@ snapshots = {
 dimensions = {name: image[:2] for name, image in snapshots.items()}
 if any(size != (1024, 768) for size in dimensions.values()):
     raise RuntimeError(f"unexpected screenshot geometry: {dimensions}")
+# Use stable client coordinates so periodic live samples and the clock
+# cannot satisfy a rendering assertion after an ignored input event.
 crcs = {
-    name: f"{zlib.crc32(image[2]) & 0xffffffff:08x}"
+    name: crop_crc(image, 84, 106, 820, 678) if name.startswith(("browser", "editor"))
+        else crop_crc(image, 90, 120, 465, 307)
     for name, image in snapshots.items()
 }
 if crcs["desktop_pre"] == crcs["mica_text"]:
@@ -2082,22 +1864,12 @@ if crcs["editor_apply"] == crcs["editor_saved"]:
     raise RuntimeError("Mica Editor Save did not change decoded pixels")
 if crcs["editor_saved"] == crcs["editor_reload"]:
     raise RuntimeError("Mica Editor Reload did not change decoded pixels")
-def crop_crc(image, x0, y0, x1, y1):
-    width, height, pixels = image
-    if not (0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height):
-        raise RuntimeError(f"invalid stable-client crop: {(x0, y0, x1, y1)}")
-    rows = []
-    for y in range(y0, y1):
-        start = (y * width + x0) * 3
-        rows.append(pixels[start:start + (x1 - x0) * 3])
-    return f"{zlib.crc32(b''.join(rows)) & 0xffffffff:08x}"
-
 # Compare only the document list rows, excluding the status line and title.
 # Equality after Reload is the guest-observable persistence check for the
 # edited line; the surrounding full-frame CRCs still cover each UI action.
 # Compare the first document row, which is unaffected by the selected-row
 # highlight and still proves Reload preserved the surrounding file content.
-editor_content_crop = (82, 164, 820, 190)
+editor_content_crop = (92, 160, 802, 182)
 editor_apply_content_crc = crop_crc(snapshots["editor_apply"], *editor_content_crop)
 editor_reload_content_crc = crop_crc(snapshots["editor_reload"], *editor_content_crop)
 if editor_apply_content_crc != editor_reload_content_crc:
@@ -2124,20 +1896,17 @@ if not (
         f"after={after_close_client_crc} reuse={after_reuse_client_crc}"
     )
 
-# The active title color is stable in the windowd renderer.  A maximized
-# dynamic window covers nearly the full scanout; restored geometry is the
-# requested 420x260 client; minimized content disappears while its taskbar
-# button remains active.  These bounds are deliberately broad around the
-# exact title text/button pixels.
-active_title = (0xf7, 0xf9, 0xfc)
-max_run = row_color_count(snapshots["max"], 10, active_title)
-resized_run = row_color_count(snapshots["resized"], 80, active_title)
-restore_run = row_color_count(snapshots["restore"], 80, active_title)
-minimized_run = row_color_count(snapshots["minimized"], 90, active_title)
-taskbar_run = row_color_count(snapshots["taskbar_restore"], 750, active_title)
+# The top task strip and the dock stay accessible while a window fills the
+# workspace. Test the opaque title interior, above controls and text.
+active_title = (0xf9, 0xfb, 0xff)
+max_run = row_color_count(snapshots["max"], 35, active_title)
+resized_run = row_color_count(snapshots["resized"], 81, active_title)
+restore_run = row_color_count(snapshots["restore"], 81, active_title)
+minimized_run = row_color_count(snapshots["minimized"], 81, active_title)
+taskbar_run = row_color_count(snapshots["taskbar_restore"], 81, active_title)
 if max_run < 900:
     raise RuntimeError(f"maximize geometry evidence too narrow: active-title pixels={max_run}")
-if resized_run < 400:
+if resized_run < 465:
     raise RuntimeError(f"resize geometry evidence too narrow: active-title pixels={resized_run}")
 if abs(restore_run - resized_run) > 12:
     raise RuntimeError(
@@ -2145,16 +1914,16 @@ if abs(restore_run - resized_run) > 12:
     )
 if minimized_run > 20:
     raise RuntimeError(f"minimize geometry evidence still shows content title: pixels={minimized_run}")
-if taskbar_run < 80:
-    raise RuntimeError(f"taskbar restore evidence missing active task button: pixels={taskbar_run}")
+if abs(taskbar_run - resized_run) > 12:
+    raise RuntimeError(f"task strip did not recover resized geometry: pixels={taskbar_run}")
 print(json.dumps({
     "decoded_pixels": {**crcs, "changed": True},
     "geometry": {
-        "max_active_title_row10": max_run,
-        "resized_active_title_row80": resized_run,
-        "restore_active_title_row80": restore_run,
-        "minimized_active_title_row90": minimized_run,
-        "taskbar_active_row750": taskbar_run,
+        "max_active_title_row35": max_run,
+        "resized_active_title_row81": resized_run,
+        "restore_active_title_row81": restore_run,
+        "minimized_active_title_row81": minimized_run,
+        "taskbar_restored_title_row81": taskbar_run,
         "terminal_help_foreground_rows": len(terminal_help_rows),
         "partial_present": {
             "width": partial_width,
@@ -2170,8 +1939,8 @@ print(json.dumps({
 }, sort_keys=True))
 PY
 
-if grep -Eqi '\[panic\]|DMA fault' "$log_file"; then
-  echo "gui-qemu: panic or DMA fault appeared in serial log" >&2
+if grep -Eqi '\[panic\]|DMA fault|DMA completion timeout' "$log_file"; then
+  echo "gui-qemu: panic, DMA fault or block timeout in serial log" >&2
   tail -n 160 "$log_file" >&2 || true
   exit 1
 fi

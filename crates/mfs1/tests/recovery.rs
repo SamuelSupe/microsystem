@@ -824,6 +824,74 @@ fn gc_switches_arena_and_keeps_live_entries() {
 }
 
 #[test]
+fn gc_keeps_a_base_required_by_a_later_full_range_overwrite() {
+    let disk = MemDisk::new(4 * SEGMENT_BLOCKS + 2);
+    let mut fs = format(disk.clone()).unwrap();
+    // Fill the first segment with complete Put transactions. The next
+    // segment contains only a patch, which cannot create a file on replay.
+    for _ in 0..85 {
+        fs.put("/hot", b"old").unwrap();
+        fs.sync().unwrap();
+    }
+    fs.write_range("/hot", 0, b"new").unwrap();
+    assert_eq!(fs.stats().active_segments, 2);
+    fs.gc().unwrap();
+    let (recovered, report) = FileSystem::verify(disk).unwrap();
+    assert!(report.is_healthy());
+    assert_eq!(recovered.read("/hot").unwrap(), b"new");
+}
+
+#[test]
+fn gc_during_fsync_preserves_the_order_of_later_buffered_writes() {
+    let disk = MemDisk::new(3 * SEGMENT_BLOCKS + 2);
+    let mut fs = format(disk.clone()).unwrap();
+    while !fs.needs_gc() {
+        fs.put("/hot", b"init").unwrap();
+        fs.sync().unwrap();
+    }
+    fs.put("/hot", b"before").unwrap();
+    fs.put("/barrier", b"durable").unwrap();
+    fs.put("/hot", b"after").unwrap();
+    fs.fsync("/barrier").unwrap();
+    assert_eq!(fs.read("/hot").unwrap(), b"after");
+    fs.sync().unwrap();
+    let recovered = FileSystem::mount(disk).unwrap();
+    assert_eq!(recovered.read("/hot").unwrap(), b"after");
+    assert_eq!(recovered.read("/barrier").unwrap(), b"durable");
+}
+
+#[test]
+fn collecting_superseded_extents_needs_only_headers_and_the_host_validation_pass() {
+    let disk = MemDisk::new(14 * SEGMENT_BLOCKS + 2);
+    let mut fs = format(disk.clone()).unwrap();
+    fs.put("/other", b"unrelated").unwrap();
+    fs.sync().unwrap();
+    for revision in 1..=3 {
+        fs.set_timestamp(revision);
+        fs.put("/large", &vec![revision as u8; 2 * 1024 * 1024])
+            .unwrap();
+        fs.sync().unwrap();
+    }
+    let before = disk.state.lock().unwrap().reads;
+    fs.gc().unwrap();
+    let reads = disk.state.lock().unwrap().reads - before;
+    // Debugging builds on the host replay the published candidate once.
+    let validation = if cfg!(feature = "std") {
+        fs.stats().used_blocks
+    } else {
+        0
+    };
+    assert!(
+        reads < validation + 64,
+        "collection reread payloads: {reads} blocks"
+    );
+    let recovered = FileSystem::mount(disk).unwrap();
+    assert_eq!(recovered.read("/large").unwrap(), vec![3; 2 * 1024 * 1024]);
+    assert_eq!(recovered.attributes("/large").unwrap().modified, 3);
+    assert_eq!(recovered.read("/other").unwrap(), b"unrelated");
+}
+
+#[test]
 fn repeated_overwrites_trigger_gc_and_preserve_latest_data() {
     // A directory with several near-full segments gives GC a low-live-ratio
     // victim while leaving enough free capacity for the compacted transaction.

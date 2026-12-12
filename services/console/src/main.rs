@@ -5,7 +5,9 @@ use core::panic::PanicInfo;
 use microsystem_abi::{
     CapHandle, Message, Rights, Status, Syscall, boot_cap, message_cap_move, protocol,
 };
-use microsystem_console::{INLINE_BYTES, Operation};
+use microsystem_console::{ByteRing, INLINE_BYTES, Operation};
+
+type Typeahead = ByteRing<1024>;
 
 const DATA: usize = 0x00;
 #[cfg(target_arch = "aarch64")]
@@ -30,12 +32,14 @@ pub extern "C" fn _start(uart: usize) -> ! {
     if microsystem_user_rt::ipc_recv(boot_cap::CONSOLE_ENDPOINT, &mut request, 0).is_err() {
         microsystem_user_rt::exit(3);
     }
+    let mut pending = Typeahead::new();
     let mut deferred_signal = None;
     let mut revocation_probe = None;
     loop {
         let mut reply = Message::new(protocol::CONSOLE, request.opcode);
         reply.words[5] = handle(
             uart,
+            &mut pending,
             &request,
             &mut reply,
             &mut deferred_signal,
@@ -70,6 +74,7 @@ pub extern "C" fn _start(uart: usize) -> ! {
 
 fn handle(
     uart: usize,
+    pending: &mut Typeahead,
     request: &Message,
     reply: &mut Message,
     deferred_signal: &mut Option<(CapHandle, u64, u64)>,
@@ -173,7 +178,29 @@ fn handle(
                 .err()
                 .unwrap_or(Status::Ok)
         }
-        value if value == Operation::Read as u16 => match get(uart) {
+        value if value == Operation::PollInterrupt as u16 => {
+            if !pending.poll_interrupt(|| get(uart)) {
+                return Status::Busy;
+            }
+            reply.words[0] = 3;
+            Status::Ok
+        }
+        value if value == Operation::ReadLineChunk as u16 => {
+            let mut bytes = [0; INLINE_BYTES];
+            let count = microsystem_console::read_line_chunk(
+                || pending.pop().or_else(|| get(uart)),
+                &mut bytes,
+            );
+            if count == 0 {
+                return Status::Busy;
+            }
+            reply.words[0] = count as u64;
+            for (word, chunk) in reply.words[1..5].iter_mut().zip(bytes.chunks_exact(8)) {
+                *word = u64::from_le_bytes(chunk.try_into().unwrap());
+            }
+            Status::Ok
+        }
+        value if value == Operation::Read as u16 => match pending.pop().or_else(|| get(uart)) {
             Some(byte) => {
                 reply.words[0] = byte as u64;
                 Status::Ok

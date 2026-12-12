@@ -2,12 +2,13 @@ use microsystem_abi::{Message, Status, protocol, service};
 use microsystem_init::{dependencies_ready, depends_on, retry_delay};
 
 const POLL_NS: u64 = 100_000_000;
-const START_TIMEOUT_NS: u64 = 120_000_000_000;
+pub(super) const START_TIMEOUT_NS: u64 = 120_000_000_000;
 const STABLE_NS: u64 = 60_000_000_000;
 
 #[derive(Clone, Copy, Default)]
 struct Recovery {
     held: bool,
+    planned: bool,
     failed_start: u64,
     attempts: u8,
     next_ns: u64,
@@ -107,6 +108,8 @@ impl Supervisor {
                 && self.recovery[task].failed_start != info.starts
             {
                 self.recovery[task].failed_start = info.starts;
+                // Identity changes and explicit service requests terminate with SIGTERM.
+                self.recovery[task].planned |= info.exit_status == -15;
                 self.stop_dependants(task, &infos);
                 if matches!(task, 3 | 6 | 10 | 11) {
                     super::terminate_script_sessions();
@@ -120,19 +123,25 @@ impl Supervisor {
             if info.starts == 0
                 || info.state != service::STOPPED
                 || recovery.held
-                || now < recovery.next_ns
+                || (!recovery.planned && now < recovery.next_ns)
                 || !dependencies_ready(task, &infos)
             {
                 continue;
             }
-            if recovery.attempts >= 8 {
+            if !recovery.planned && recovery.attempts >= 8 {
                 recovery.held = true;
                 report(task, b" restart-budget-exhausted=true\n");
                 continue;
             }
-            recovery.attempts += 1;
-            recovery.next_ns = now.saturating_add(retry_delay(recovery.attempts));
-            match microsystem_user_rt::thread_start(super::program_id(service::NAMES[task])) {
+            let result = microsystem_user_rt::thread_start(super::program_id(service::NAMES[task]));
+            // A healthy consumer stopped with its provider can resume immediately.
+            // An actual start failure still backs off, even on a planned restart.
+            if !recovery.planned || result.is_err() {
+                recovery.attempts = recovery.attempts.saturating_add(1);
+                recovery.next_ns = now.saturating_add(retry_delay(recovery.attempts));
+            }
+            recovery.planned = false;
+            match result {
                 Ok(_) => report(task, b" restarting=true\n"),
                 Err(_) => report(task, b" restart-failed=true\n"),
             }
@@ -157,8 +166,11 @@ impl Supervisor {
 
     fn stop_dependants(&mut self, failed: usize, infos: &[service::InfoV1; service::NAMES.len()]) {
         for task in (1..infos.len()).rev() {
-            if depends_on(task, failed) && infos[task].starts != 0 {
-                let _ = microsystem_user_rt::service_stop((task + 1) as u64, Status::Io as i64);
+            if depends_on(task, failed)
+                && matches!(infos[task].state, service::ONLINE | service::STARTING)
+                && microsystem_user_rt::service_stop((task + 1) as u64, Status::Io as i64).is_ok()
+            {
+                self.recovery[task].planned = true;
             }
         }
     }

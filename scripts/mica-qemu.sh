@@ -78,22 +78,17 @@ fi
 mkdir -p "$(dirname -- "$log_file")"
 : >"$log_file"
 
-fixture_dir="$repo_root/target/mica-fixture.$$"
+fixture_dir="$(mktemp -d "$repo_root/target/mica-fixture.XXXXXXXX")"
 fixture_log="$fixture_dir/server.log"
 fixture_saved_log="$repo_root/target/mica-dns-fixture.log"
-image_backup="$repo_root/target/mica-image-backup.$$"
-test_image="$repo_root/target/mica-test-image.$$"
-resolv_backup="$repo_root/target/mica-resolv-backup.$$"
-artifact_backup_dir="$repo_root/target/mica-artifacts-backup.$$"
+kernel="target/$MICROSYSTEM_TARGET/release/microsystem-kernel"
+fixture_kernel="$fixture_dir/$kernel"
+resolv_backup="$fixture_dir/resolv.conf"
 fixture_pid=""
-image_backed_up=0
 resolv_configured=0
-artifact_backed_up=0
-test_bundle_hash=""
-production_bundle_hash=""
-restore_verify_failed=0
 
 cleanup() {
+  local status=$?
   if [[ -n "$fixture_pid" ]] && kill -0 "$fixture_pid" 2>/dev/null; then
     kill "$fixture_pid" 2>/dev/null || true
     wait "$fixture_pid" 2>/dev/null || true
@@ -102,40 +97,25 @@ cleanup() {
     cp "$fixture_log" "$fixture_saved_log" || true
   fi
   if [[ "$resolv_configured" == 1 && -f "$resolv_backup" ]]; then
-    cp "$resolv_backup" /etc/resolv.conf || true
-  fi
-  rm -f "$resolv_backup"
-  rm -f "$test_image"
-  if [[ "$image_backed_up" == 1 && -f "$image_backup" ]]; then
-    cp "$image_backup" "$image_path" || true
-    if ! cmp -s "$image_backup" "$image_path"; then
-      echo "mica-qemu: restored disk differs from backup" >&2
-      restore_verify_failed=1
-    fi
-    rm -f "$image_backup"
-  fi
-  if [[ "$artifact_backed_up" == 1 && -d "$artifact_backup_dir" ]]; then
-    for artifact in \
-      "target/$MICROSYSTEM_TARGET/release/microsystem-mica-service" \
-      "target/$MICROSYSTEM_TARGET/release/microsystem-kernel" \
-      "$repo_root/build/bootfs-$MICROSYSTEM_ARCH.cpio" \
-      build/ca-bundle.derpack; do
-      backup="$artifact_backup_dir/$(basename -- "$artifact")"
-      if [[ -f "$backup" ]]; then
-        cp "$backup" "$artifact" || true
-        if ! cmp -s "$backup" "$artifact"; then
-          echo "mica-qemu: restored artifact differs: $artifact" >&2
-          restore_verify_failed=1
-        fi
-      fi
-    done
-    rm -rf "$artifact_backup_dir"
+    cp "$resolv_backup" /etc/resolv.conf || status=1
   fi
   rm -rf "$fixture_dir"
+  exit "$status"
 }
 trap cleanup EXIT
 
-mkdir -p "$fixture_dir"
+# xtask resolves its kernel and GRUB staging paths relative to the current
+# directory. Test-only trust material must never touch a normal boot image,
+# even when the fixture is interrupted before the EXIT trap runs.
+mkdir -p "$(dirname "$fixture_kernel")"
+cp "$kernel" "$fixture_kernel"
+cp "$image_path" "$fixture_dir/disk.img"
+image_path="$fixture_dir/disk.img"
+export MICROSYSTEM_DISK_PATH="$image_path"
+if [[ ! -x target/debug/xtask ]]; then
+  cargo build --locked -p xtask
+fi
+
 if [[ -e /etc/resolv.conf ]]; then
   cp -L /etc/resolv.conf "$resolv_backup"
 else
@@ -146,8 +126,6 @@ if ! printf '%s\n' 'nameserver 127.0.0.1' >/etc/resolv.conf; then
   exit 1
 fi
 resolv_configured=1
-cp "$image_path" "$image_backup"
-image_backed_up=1
 
 if [[ "$tls_fixture" == 1 ]]; then
   production_bundle_hash="$(sha256sum build/ca-bundle.derpack | awk '{print $1}')"
@@ -155,16 +133,6 @@ if [[ "$tls_fixture" == 1 ]]; then
     echo "mica-qemu: production CA bundle hash generation failed" >&2
     exit 1
   fi
-  mkdir -p "$artifact_backup_dir"
-  for artifact in \
-    "target/$MICROSYSTEM_TARGET/release/microsystem-mica-service" \
-    "target/$MICROSYSTEM_TARGET/release/microsystem-kernel" \
-    "$repo_root/build/bootfs-$MICROSYSTEM_ARCH.cpio" \
-    build/ca-bundle.derpack; do
-    cp "$artifact" "$artifact_backup_dir/$(basename -- "$artifact")"
-  done
-  artifact_backed_up=1
-  cp "$image_backup" "$test_image"
 
   make_ca() {
     local prefix="$1"
@@ -279,7 +247,7 @@ PY
     exit 1
   fi
   if ! python3 - \
-    "target/$MICROSYSTEM_TARGET/release/microsystem-kernel" \
+    "$fixture_kernel" \
     "$production_bundle_hash" "$test_bundle_hash" <<'PY'
 from pathlib import Path
 import sys
@@ -302,13 +270,12 @@ PY
     echo "mica-qemu: kernel CA bundle hash replacement failed" >&2
     exit 1
   fi
-  if ! "$mfsctl" put "$test_image" "$test_bundle" \
+  if ! "$mfsctl" put "$image_path" "$test_bundle" \
     /.system/certs/ca-bundle.derpack >"$fixture_dir/test-bundle-put.log" 2>&1; then
     echo "mica-qemu: TLS fixture bundle injection failed" >&2
     cat "$fixture_dir/test-bundle-put.log" >&2 || true
     exit 1
   fi
-  cp "$test_image" "$image_path"
 fi
 
 tls_policy_lines=""
@@ -628,7 +595,7 @@ send_input() {
     local pattern="$1"
     local expected="$2"
     local label="$3"
-    local limit="$stage_timeout"
+    local limit="${4:-$stage_timeout}"
     if [[ "$label" == combo-* ]]; then
       limit="$combo_timeout"
     fi
@@ -698,18 +665,28 @@ send_input() {
   send_line 'run mica'
   wait_for_count 'run:[[:space:]]+mica:[[:space:]]+not[[:space:]]+found' 1 run-rejection || return 1
   wait_for_count 'micro>[[:space:]]' 8 run-prompt || return 1
+
+  # An active evaluation must accept an interrupt. During the next one,
+  # queue both the next expression and the handoff back to the shell.
+  send_line 'mica --timeout 2s'
+  wait_for_count 'mica>[[:space:]]' 3 timed-repl-prompt || return 1
+  printf 'time.sleep(60000)\n'
+  wait_for_count 'mica>[[:space:]]+time\.sleep\(60000\)' 1 sleep-entered || return 1
+  printf '\003'
+  wait_for_count 'runtime error: execution interrupted' 1 sleep-interrupted 10 || return 1
+  printf 'time.sleep(60000)\nprint(12345+6)\nexit\necho shell-resumed\n'
+  wait_for_count 'runtime error: execution timed out' 1 sleep-deadline 12 || return 1
+  wait_for_count '^12351[[:space:]]*$' 1 queued-expression || return 1
+  wait_for_count '^shell-resumed[[:space:]]*$' 1 queued-shell-command || return 1
   send_line 'shutdown'
   wait_for_count '\[system\][[:space:]]+shutdown' 1 shutdown || return 1
 }
 
 set +e
-if [[ -x target/debug/xtask ]]; then
-  qemu_command=(target/debug/xtask qemu)
-else
-  qemu_command=(cargo run -p xtask -- qemu)
-fi
-send_input | timeout --signal=TERM --kill-after=5s "${timeout_seconds}s" \
-  "${qemu_command[@]}" >"$log_file" 2>&1
+send_input | (
+  cd "$fixture_dir" || exit 1
+  exec timeout --signal=TERM --kill-after=5s "${timeout_seconds}s" "$repo_root/target/debug/xtask" qemu
+) >"$log_file" 2>&1
 status=$?
 set -e
 

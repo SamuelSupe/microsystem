@@ -3,7 +3,7 @@
 
 use core::panic::PanicInfo;
 use microsystem_abi::{CapHandle, Message, Rights, Status, boot_cap, protocol};
-use microsystem_block::Operation;
+use microsystem_block::{Operation, SECTOR_SIZE};
 
 const QUEUE: usize = 0x005b_0000;
 const DESC_OFFSET: usize = 0;
@@ -13,10 +13,15 @@ const HEADER_OFFSET: usize = 512;
 const DATA_OFFSET: usize = 1024;
 const STATUS_OFFSET: usize = DATA_OFFSET + 512;
 const QUEUE_SIZE: u16 = 16;
+const BLOCK_BYTES: u32 = 4096;
+const SECTORS_PER_BLOCK: u64 = (BLOCK_BYTES / SECTOR_SIZE) as u64;
 const SCRATCH_VA: u64 = 0x0059_0000;
 const VIRTIO_BLK_T_IN: u32 = 0;
 const VIRTIO_BLK_T_OUT: u32 = 1;
 const VIRTIO_BLK_T_FLUSH: u32 = 4;
+const TRANSFER_TIMEOUT_NS: u64 = 3_000_000_000;
+// A flush must drain the host's outstanding writes to stable storage.
+const FLUSH_TIMEOUT_NS: u64 = 10_000_000_000;
 const DESC_NEXT: u16 = 1;
 const DESC_WRITE: u16 = 2;
 
@@ -241,42 +246,48 @@ fn handle_request(
     match request.opcode {
         value if value == Operation::Geometry as u16 => {
             reply.words[0] = capacity;
-            reply.words[1] = 512;
+            reply.words[1] = SECTOR_SIZE as u64;
             Status::Ok
         }
         value if value == Operation::Read as u16 || value == Operation::Write as u16 => {
-            if request.caps[0] != boot_cap::SHARED_BLOCK_FRAME
-                || request.words[0]
-                    .checked_mul(8)
-                    .and_then(|sector| sector.checked_add(8))
-                    .filter(|end| *end <= capacity)
-                    .is_none()
-            {
+            if request.caps[0] != boot_cap::SHARED_BLOCK_FRAME {
                 return Status::AccessDenied;
             }
+            if request.words[1] != BLOCK_BYTES as u64 {
+                return Status::Invalid;
+            }
+            let Some(first_sector) =
+                request.words[0]
+                    .checked_mul(SECTORS_PER_BLOCK)
+                    .filter(|start| {
+                        start
+                            .checked_add(SECTORS_PER_BLOCK)
+                            .is_some_and(|end| end <= capacity)
+                    })
+            else {
+                return Status::AccessDenied;
+            };
             let request_type = if value == Operation::Read as u16 {
                 VIRTIO_BLK_T_IN
             } else {
                 VIRTIO_BLK_T_OUT
             };
-            let first_sector = request.words[0] * 8;
-            let queue_size = read16(common + 24);
-            for index in 0..8u64 {
-                if submit(
-                    common,
-                    notify,
-                    notify_multiplier,
-                    dma_iova,
-                    queue_size,
-                    request_type,
-                    first_sector + index,
-                    Some((data_iova + index * 512, 512)),
-                    irq,
-                )
-                .is_err()
-                {
-                    return Status::Io;
-                }
+            // The sector field is in 512-byte units. The mapped payload spans
+            // a whole page, so all eight sectors share one completion.
+            if submit(
+                common,
+                notify,
+                notify_multiplier,
+                dma_iova,
+                read16(common + 24),
+                request_type,
+                first_sector,
+                Some((data_iova, BLOCK_BYTES)),
+                irq,
+            )
+            .is_err()
+            {
+                return Status::Io;
             }
             Status::Ok
         }
@@ -370,9 +381,6 @@ fn submit(
     data: Option<(u64, u32)>,
     irq: CapHandle,
 ) -> Result<(), ()> {
-    let deadline = microsystem_user_rt::clock_now()
-        .map_err(|_| ())?
-        .saturating_add(3_000_000_000);
     unsafe {
         write32(QUEUE + HEADER_OFFSET, request_type);
         write32(QUEUE + HEADER_OFFSET + 4, 0);
@@ -402,7 +410,18 @@ fn submit(
         microsystem_user_rt::fence_store();
         let queue_notify_offset = read16(common + 30) as usize;
         write16(notify + queue_notify_offset * notify_multiplier, 0);
-        for _ in 0..100_000 {
+        // Cache hits can complete before a notification context switch.
+        // Bound polling, then block for the normal interrupt or deadline.
+        for _ in 0..128 {
+            if read16(QUEUE + USED_OFFSET + 2) != used_index {
+                break;
+            }
+            core::hint::spin_loop();
+        }
+        // Start the watchdog only after publishing the request. A preempted
+        // issuer can spend most of the budget before ringing the doorbell.
+        let mut timeout = None;
+        loop {
             if read16(QUEUE + USED_OFFSET + 2) != used_index {
                 microsystem_user_rt::fence_load();
                 return if read8(QUEUE + STATUS_OFFSET) == 0 {
@@ -411,10 +430,31 @@ fn submit(
                     Err(())
                 };
             }
-            let now = microsystem_user_rt::clock_now().map_err(|_| ())?;
+            // Once published, only completion or a controller reset returns
+            // ownership of these descriptors and the shared data frame.
+            let now = microsystem_user_rt::clock_now()
+                .unwrap_or_else(|_| microsystem_user_rt::exit(Status::Io as i64 as u64));
+            let deadline = *timeout.get_or_insert_with(|| {
+                now.saturating_add(if request_type == VIRTIO_BLK_T_FLUSH {
+                    FLUSH_TIMEOUT_NS
+                } else {
+                    TRANSFER_TIMEOUT_NS
+                })
+            });
             if now >= deadline {
-                let _ = microsystem_user_rt::debug_write(
-                    b"[block] DMA completion timeout; controller recovery required\n",
+                // The syscall above may have rescheduled us after completion.
+                if read16(QUEUE + USED_OFFSET + 2) != used_index {
+                    continue;
+                }
+                let operation: &[u8] = match request_type {
+                    VIRTIO_BLK_T_IN => b"[block] DMA completion timeout reading sector=",
+                    VIRTIO_BLK_T_OUT => b"[block] DMA completion timeout writing sector=",
+                    _ => b"[block] DMA completion timeout flushing sector=",
+                };
+                let _ = microsystem_user_rt::debug_write_u64(
+                    operation,
+                    sector,
+                    b" controller recovery required\n",
                 );
                 microsystem_user_rt::exit(Status::TimedOut as i64 as u64);
             }
@@ -422,15 +462,15 @@ fn submit(
                 boot_cap::BLOCK_IRQ_NOTIFICATION,
                 now.saturating_add(1_000_000).min(deadline),
             ) {
-                Ok(_) => microsystem_user_rt::irq_ack(irq).map_err(|_| ())?,
+                Ok(_) => microsystem_user_rt::irq_ack(irq)
+                    .unwrap_or_else(|_| microsystem_user_rt::exit(Status::Io as i64 as u64)),
                 Err(Status::Busy | Status::TimedOut) => {
                     let _ = microsystem_user_rt::yield_now();
                 }
-                Err(_) => return Err(()),
+                Err(_) => microsystem_user_rt::exit(Status::Io as i64 as u64),
             }
         }
     }
-    Err(())
 }
 
 unsafe fn descriptor(index: usize, address: u64, length: u32, flags: u16, next: u16) {

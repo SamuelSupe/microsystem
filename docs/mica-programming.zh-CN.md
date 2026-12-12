@@ -316,6 +316,8 @@ print("first argument", args.get(1))
 
 常用运行时函数包括 `time.uptime()`、`time.sleep(milliseconds)`、
 `time.realtime()`、`sys.version()`，以及在策略允许时使用的 `sys.stats()`。
+`time.sleep` 接受 0 到 60000 毫秒的整数，等待时间计入本次求值的时间上限。
+在串口 REPL 中，Ctrl+C 可以打断正在睡眠的表达式，提前输入的普通字符会留给下一条命令。
 
 重要限制包括：
 

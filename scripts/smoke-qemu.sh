@@ -70,8 +70,12 @@ if (( inside_container )); then
   # The host `make build` stage already produced the selected-architecture ELF and disk.
   # `qemu` deliberately skips the cross-build, which is unavailable in the
   # runtime image when rustup cannot fetch the bare-metal target.
-  run_command=(cargo run -p xtask -- qemu)
-  cargo build -p xtask >/dev/null
+  if [[ -x target/debug/xtask ]]; then
+    run_command=(target/debug/xtask qemu)
+  else
+    run_command=(cargo run -p xtask -- qemu)
+    cargo build -p xtask >/dev/null
+  fi
 elif ! command -v docker >/dev/null 2>&1; then
   echo "smoke-qemu: docker is required (run through OrbStack)" >&2
   exit 2
@@ -310,6 +314,13 @@ if ! grep -Eqi -- "$recovery_marker" "$log_file" \
     tail -n 120 "$log_file" >&2 || true
     exit 1
   fi
+fi
+
+# Surface early boot failures before checking the shell transcript.
+if ! grep -Eq '\[system\][[:space:]]+shutdown' "$log_file"; then
+  echo "smoke-qemu: guest exited before shutdown (runner status $status)" >&2
+  tail -n 32 "$log_file" >&2 || true
+  exit 1
 fi
 
 # All console output shares the formatter's UART lock and emits CRLF.

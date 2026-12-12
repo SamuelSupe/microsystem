@@ -7,7 +7,8 @@ use core::panic::PanicInfo;
 pub extern "C" fn _start() -> ! {
     let _ = microsystem_user_rt::debug_write(b"[sched] EL0 idle thread entered\n");
     loop {
-        microsystem_user_rt::wait_for_event();
+        // The scheduler checks the run queue and drops its lock before halting.
+        let _ = microsystem_user_rt::yield_now();
     }
 }
 

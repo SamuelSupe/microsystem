@@ -13,6 +13,7 @@ microsystem-abi = { path = "../abi" }
 [features]
 default = []
 baremetal = []
+late-join-test = ["baremetal"]
 
 [lib]
 path = "src/lib.rs"

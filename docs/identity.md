@@ -43,7 +43,10 @@ user's process requires an administrator. A user can inspect their own public
 keys; changing keys requires an administrator. Each account has up to four
 Ed25519 keys. Key removal, role changes and disabling an account invalidate all
 its credentials and terminate its applications. SSHD checks revocation while
-waiting for channel I/O as well as on new commands. SSH handshake completion is bounded to 30 seconds; accepted-channel read inactivity is bounded to five minutes. Restarting SSHD resets its old listener connections.
+waiting for channel I/O as well as on new commands. SSH handshake completion is bounded to 30 seconds; accepted-channel read inactivity is bounded to five minutes. Restarting SSHD resets its old listener connections. When init issues a
+credential, it retires the previous session and records the current SSHD start
+count together. A periodic restart check can then invalidate an old instance
+without interrupting a session already opened by its replacement.
 
 A key is 64 hexadecimal characters containing the raw 32-byte public key, not an
 OpenSSH base64 line. For an OpenSSH `.pub` file:
@@ -83,10 +86,24 @@ No private keys or credential cookies are logged. Logs rotate into
 remote or tamper-proof audit service. An audit-write failure is reported; a
 committed revocation is still published so an old key cannot remain authorized.
 
+## SSH interoperability
+
+The SSH transport uses `zssh` 0.5.0. Positive multiple-precision integers in the
+exchange hash follow [RFC 8731 §3](https://www.rfc-editor.org/rfc/rfc8731.html#section-3)
+and [RFC 4251 §5](https://www.rfc-editor.org/rfc/rfc4251.html#section-5).
+A fixed-width input can have leading zeros followed by a byte whose top bit
+is set. In that case the encoding needs one sign byte. The previous dependency
+could omit it, causing an OpenSSH signature mismatch. Verification remains
+enabled. The AArch64 soft-float target uses the portable SHA-2 backend to
+avoid the NEON ABI mismatch.
+
 ## Qualification
 
 `MICROSYSTEM_RECOVERY_IDENTITY_ONLY=1` runs the existing isolated-disk QEMU gate
 with account creation, role/private-file denial, disable/enable, key removal and
-replacement, host-key rotation, MFS recovery and two cold boots. Host tests cover
+replacement, host-key rotation, MFS recovery and two cold boots. The last
+phase opens 36 fresh SSH connections by default. Set
+`MICROSYSTEM_IDENTITY_ROUNDS` to 1–2048 to change that count. Each connection
+must return a successful `uptime` result on its first attempt. Host tests cover
 UID uniqueness, epoch/peer/expiry revocation, atomic publication and ancestor
 permissions. The implementation ledger records which gate version has passed.

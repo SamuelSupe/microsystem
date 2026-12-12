@@ -119,9 +119,7 @@ pub extern "C" fn _start() -> ! {
     let _ = microsystem_user_rt::service_online();
 
     let start = microsystem_user_rt::clock_now().unwrap_or(0);
-    while microsystem_user_rt::clock_now().unwrap_or(start) < start.saturating_add(100_000_000) {
-        let _ = microsystem_user_rt::yield_now();
-    }
+    let _ = microsystem_user_rt::sleep_until(start.saturating_add(100_000_000));
     console_write(b"[service] shell ready\n");
 
     let mut line = [0u8; 4096];
@@ -129,31 +127,52 @@ pub extern "C" fn _start() -> ! {
     let mut state = ShellState::new();
     print_prompt(&state);
     loop {
-        match console_read() {
-            Ok(Some(b'\r' | b'\n')) => {
-                console_write(b"\n");
-                if let Ok(command) = core::str::from_utf8(&line[..length]) {
-                    state.record(command);
-                    execute(command, &mut state);
+        let mut bytes = [0; INLINE_BYTES];
+        let count = console_read_chunk(&mut bytes).unwrap_or_else(|_| microsystem_user_rt::exit(3));
+        if count == 0 {
+            wait_for_input();
+            continue;
+        }
+        let mut echo = [0; INLINE_BYTES * 3];
+        let mut echoed = 0;
+        let mut submit = false;
+        for &byte in &bytes[..count] {
+            match byte {
+                b'\r' | b'\n' => {
+                    echo[echoed] = b'\n';
+                    echoed += 1;
+                    submit = true;
+                    break;
                 }
-                length = 0;
-                print_prompt(&state);
+                8 | 127 if length > 0 => {
+                    length -= 1;
+                    echo[echoed..echoed + 3].copy_from_slice(b"\x08 \x08");
+                    echoed += 3;
+                }
+                0x20..=0x7e if length < line.len() => {
+                    line[length] = byte;
+                    length += 1;
+                    echo[echoed] = byte;
+                    echoed += 1;
+                }
+                _ => {}
             }
-            Ok(Some(8 | 127)) if length > 0 => {
-                length -= 1;
-                console_write(b"\x08 \x08");
+        }
+        console_write(&echo[..echoed]);
+        if submit {
+            if let Ok(command) = core::str::from_utf8(&line[..length]) {
+                state.record(command);
+                execute(command, &mut state);
             }
-            Ok(Some(byte @ 0x20..=0x7e)) if length < line.len() => {
-                line[length] = byte;
-                length += 1;
-                console_write(&[byte]);
-            }
-            Ok(Some(_)) | Ok(None) => {
-                let _ = microsystem_user_rt::yield_now();
-            }
-            Err(_) => microsystem_user_rt::exit(3),
+            length = 0;
+            print_prompt(&state);
         }
     }
+}
+
+fn wait_for_input() {
+    let now = microsystem_user_rt::clock_now().unwrap_or(0);
+    let _ = microsystem_user_rt::sleep_until(now.saturating_add(2_000_000));
 }
 
 fn print_prompt(_state: &ShellState) {
@@ -894,7 +913,8 @@ fn run_mica_repl(policy: &[u8], timeout_ns: u64) {
     let pid = reply.words[0];
     let region = reply.caps[0];
     let transferred = reply.caps[1];
-    let notification = match microsystem_user_rt::cap_copy(transferred, Rights::WRITE) {
+    let rights = Rights(Rights::READ.0 | Rights::WRITE.0);
+    let notification = match microsystem_user_rt::cap_copy(transferred, rights) {
         Ok(notification) => notification,
         Err(_) => {
             let _ = microsystem_user_rt::cap_delete(transferred);
@@ -905,7 +925,7 @@ fn run_mica_repl(policy: &[u8], timeout_ns: u64) {
         }
     };
     let _ = microsystem_user_rt::cap_delete(transferred);
-    if wait_repl_output(region).is_err() {
+    if wait_repl_output(region, notification) != Ok(script::EVENT_OUTPUT) {
         let _ = kill_process(pid, -15);
         let _ = wait_process(pid);
         let _ = microsystem_user_rt::cap_delete(notification);
@@ -919,7 +939,7 @@ fn run_mica_repl(policy: &[u8], timeout_ns: u64) {
     let mut line = [0u8; script::STDIN_BYTES];
     let mut length = 0usize;
     let status = loop {
-        match console_read() {
+        match console_read(ConsoleOperation::Read) {
             Ok(Some(b'\r' | b'\n')) => {
                 console_write(b"\n");
                 let exit = line[..length] == *b"exit";
@@ -927,7 +947,7 @@ fn run_mica_repl(policy: &[u8], timeout_ns: u64) {
                     break 1;
                 }
                 length = 0;
-                let bits = wait_repl_output(region);
+                let bits = wait_repl_output(region, notification);
                 drain_repl_output(region);
                 if exit || bits.is_ok_and(|bits| bits & script::EVENT_EXIT != 0) {
                     break 0;
@@ -939,7 +959,7 @@ fn run_mica_repl(policy: &[u8], timeout_ns: u64) {
             }
             Ok(Some(4)) if length == 0 => {
                 let _ = send_repl_input(region, notification, b"exit");
-                let _ = wait_repl_output(region);
+                let _ = wait_repl_output(region, notification);
                 drain_repl_output(region);
                 break 0;
             }
@@ -956,9 +976,7 @@ fn run_mica_repl(policy: &[u8], timeout_ns: u64) {
                 length += 1;
                 console_write(&[byte]);
             }
-            Ok(Some(_)) | Ok(None) => {
-                let _ = microsystem_user_rt::yield_now();
-            }
+            Ok(Some(_)) | Ok(None) => wait_for_input(),
             Err(_) => break 1,
         }
     };
@@ -1001,18 +1019,26 @@ fn send_repl_input(
     microsystem_user_rt::notification_signal(notification, script::EVENT_INPUT)
 }
 
-fn wait_repl_output(region: microsystem_abi::CapHandle) -> Result<u64, Status> {
-    let deadline = microsystem_user_rt::clock_now()
-        .unwrap_or(0)
-        .saturating_add(61_000_000_000);
+fn wait_repl_output(
+    region: microsystem_abi::CapHandle,
+    notification: microsystem_abi::CapHandle,
+) -> Result<u64, Status> {
+    let deadline = microsystem_user_rt::clock_now()?.saturating_add(61_000_000_000);
     loop {
-        if let Some(bits) = repl_event(region)? {
-            return Ok(bits);
-        }
-        if microsystem_user_rt::clock_now().unwrap_or(deadline) >= deadline {
+        let now = microsystem_user_rt::clock_now()?;
+        if now >= deadline {
             return Err(Status::TimedOut);
         }
-        if console_read().ok().flatten() == Some(3) {
+        // Leave input for the interpreter, waking periodically to handle Ctrl-C.
+        match microsystem_user_rt::notification_wait_masked(
+            notification,
+            script::EVENT_OUTPUT | script::EVENT_EXIT,
+            now.saturating_add(20_000_000).min(deadline),
+        ) {
+            Err(Status::TimedOut) => {}
+            result => return result,
+        }
+        if console_read(ConsoleOperation::PollInterrupt)? == Some(3) {
             microsystem_user_rt::frame_map(
                 region,
                 script::SESSION_VA,
@@ -1024,26 +1050,7 @@ fn wait_repl_output(region: microsystem_abi::CapHandle) -> Result<u64, Status> {
             }
             microsystem_user_rt::frame_unmap(region, script::SESSION_VA)?;
         }
-        let _ = microsystem_user_rt::yield_now();
     }
-}
-
-fn repl_event(region: microsystem_abi::CapHandle) -> Result<Option<u64>, Status> {
-    microsystem_user_rt::frame_map(
-        region,
-        script::SESSION_VA,
-        Rights(Rights::READ.0 | Rights::WRITE.0),
-    )?;
-    microsystem_user_rt::fence();
-    let flags = unsafe { (*(script::SESSION_VA as *const script::SessionHeaderV1)).flags };
-    microsystem_user_rt::frame_unmap(region, script::SESSION_VA)?;
-    Ok(if flags & script::FLAG_EXIT_READY != 0 {
-        Some(script::EVENT_EXIT)
-    } else if flags & script::FLAG_OUTPUT_READY != 0 {
-        Some(script::EVENT_OUTPUT)
-    } else {
-        None
-    })
 }
 
 fn drain_repl_output(region: microsystem_abi::CapHandle) {
@@ -1461,7 +1468,11 @@ fn run_mica_inner(
         .unwrap_or(0)
         .saturating_add(timeout_ns)
         .saturating_add(1_000_000_000);
-    let _ = microsystem_user_rt::notification_wait(completion, completion_deadline);
+    let _ = microsystem_user_rt::notification_wait_masked(
+        completion,
+        script::EVENT_COMPLETE | script::EVENT_EXIT,
+        completion_deadline,
+    );
     let status = wait_process(pid)
         .map(|reply| reply.words[0] as i64)
         .unwrap_or(Status::Fault as i64);
@@ -1807,8 +1818,24 @@ fn console_write(bytes: &[u8]) {
     }
 }
 
-fn console_read() -> Result<Option<u8>, Status> {
-    let request = Message::new(protocol::CONSOLE, ConsoleOperation::Read as u16);
+fn console_read_chunk(bytes: &mut [u8; INLINE_BYTES]) -> Result<usize, Status> {
+    let request = Message::new(protocol::CONSOLE, ConsoleOperation::ReadLineChunk as u16);
+    let mut reply = Message::new(protocol::CONSOLE, 0);
+    microsystem_user_rt::ipc_call(boot_cap::CONSOLE_ENDPOINT, &request, &mut reply, 0)?;
+    match reply.words[5] as i64 {
+        0 if reply.words[0] <= INLINE_BYTES as u64 => {
+            for (chunk, word) in bytes.chunks_exact_mut(8).zip(&reply.words[1..5]) {
+                chunk.copy_from_slice(&word.to_le_bytes());
+            }
+            Ok(reply.words[0] as usize)
+        }
+        value if value == Status::Busy as i64 => Ok(0),
+        _ => Err(Status::Io),
+    }
+}
+
+fn console_read(operation: ConsoleOperation) -> Result<Option<u8>, Status> {
+    let request = Message::new(protocol::CONSOLE, operation as u16);
     let mut reply = Message::new(protocol::CONSOLE, 0);
     microsystem_user_rt::ipc_call(boot_cap::CONSOLE_ENDPOINT, &request, &mut reply, 0)?;
     match reply.words[5] as i64 {
@@ -2413,12 +2440,7 @@ fn fs_request(
     request.words[2] = descriptor;
     request.caps[0] = boot_cap::SHARED_FILESYSTEM_FRAME;
     let mut reply = Message::new(protocol::FILESYSTEM, 0);
-    let timeout = if operation == FsOperation::FormatImage {
-        120_000_000_000
-    } else {
-        5_000_000_000
-    };
-    let deadline = microsystem_user_rt::clock_now()?.saturating_add(timeout);
+    let deadline = microsystem_user_rt::clock_now()?.saturating_add(operation.request_timeout_ns());
     microsystem_user_rt::ipc_call(
         boot_cap::FILESYSTEM_ENDPOINT,
         &request,

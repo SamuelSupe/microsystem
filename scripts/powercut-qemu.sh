@@ -6,8 +6,9 @@ cd "$repo_root"
 source "$repo_root/scripts/qemu-arch.sh"
 
 timeout_seconds="${MICROSYSTEM_QEMU_TIMEOUT:-45}"
-input_delay="${MICROSYSTEM_COMMAND_DELAY:-1}"
-startup_delay="${MICROSYSTEM_POWERCUT_START_DELAY:-2}"
+input_delay="${MICROSYSTEM_COMMAND_DELAY:-0}"
+startup_delay="${MICROSYSTEM_POWERCUT_START_DELAY:-0}"
+image="${MICROSYSTEM_DISK_PATH:-$repo_root/build/microsystem.img}"
 if ! [[ "$timeout_seconds" =~ ^[0-9]+$ ]]; then
   echo "powercut-qemu: MICROSYSTEM_QEMU_TIMEOUT must be an integer" >&2
   exit 2
@@ -22,8 +23,8 @@ if [[ ! -f "$kernel" ]]; then
 	echo "powercut-qemu: built kernel ELF is missing" >&2
 	exit 2
 fi
-if [[ ! -f build/microsystem.img ]]; then
-  echo "powercut-qemu: build/microsystem.img is missing" >&2
+if [[ ! -f "$image" ]]; then
+  echo "powercut-qemu: $image is missing" >&2
   exit 2
 fi
 
@@ -40,8 +41,7 @@ qemu_command=(
 	-m 256M
 	-nographic
 	"${MICROSYSTEM_QEMU_BOOT_ARGS[@]}"
-	-kernel "$kernel"
-	-drive "if=none,file=$repo_root/build/microsystem.img,format=raw,cache=writeback,id=disk0"
+	-drive "if=none,file=$image,format=raw,cache=writeback,id=disk0"
 	-device "virtio-blk-pci,drive=disk0,${MICROSYSTEM_VIRTIO_PCI_OPTIONS}addr=2"
 	-netdev user,id=net0,restrict=on
 	-device "virtio-net-pci,netdev=net0,${MICROSYSTEM_VIRTIO_PCI_OPTIONS}addr=6,mac=52:54:00:12:34:56"
@@ -49,70 +49,65 @@ qemu_command=(
 	-device "virtio-rng-pci,rng=rng0,${MICROSYSTEM_VIRTIO_PCI_OPTIONS}addr=7"
 )
 
-first_pid=""
+run_dir="$(mktemp -d "$repo_root/target/powercut.XXXXXXXX")"
+guest_pid=""
 cleanup() {
-  if [[ -n "$first_pid" ]] && kill -0 "$first_pid" 2>/dev/null; then
-    kill -KILL "$first_pid" 2>/dev/null || true
+  if [[ -n "$guest_pid" ]] && kill -0 "$guest_pid" 2>/dev/null; then
+    kill -KILL "$guest_pid" 2>/dev/null || true
+    wait "$guest_pid" 2>/dev/null || true
   fi
+  rm -f "$run_dir/input"
+  rmdir "$run_dir"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 1' INT TERM
 
-send_first_input() {
-  sleep "$startup_delay"
-  printf 'write /powercut %s\n' "$token"
-  sleep "$input_delay"
-  printf 'sync\n'
-  # Keep stdin open until the host observes sync and issues the power cut.
-  sleep "$((timeout_seconds + 5))"
-}
-
-send_second_input() {
-  sleep "$startup_delay"
-  printf 'cat /powercut\n'
-  sleep "$input_delay"
-  printf 'shutdown\n'
-}
-
-# First boot: persist a uniquely tagged file, observe the acknowledged sync,
-# then terminate QEMU without sending the guest shutdown command.
-send_first_input | "${qemu_command[@]}" >"$first_log" 2>&1 &
-first_pid=$!
-sync_seen=0
-for ((attempt = 0; attempt < timeout_seconds * 2; attempt++)); do
-  if grep -Eq '^sync:[[:space:]]+ok[[:space:]]*$' "$first_log" 2>/dev/null; then
-    sync_seen=1
-    break
-  fi
-  if ! kill -0 "$first_pid" 2>/dev/null; then
-    break
-  fi
-  sleep 0.5
-done
-if (( sync_seen == 0 )); then
-  echo "powercut-qemu: first boot did not acknowledge sync" >&2
-  tail -n 120 "$first_log" >&2 || true
+await_output() {
+  local marker="$1"
+  while (( SECONDS < deadline )) && kill -0 "$guest_pid" 2>/dev/null; do
+    if grep -Eq -- "$marker" "$log"; then return; fi
+    sleep 0.05
+  done
+  # A clean guest may have exited between writing its marker and our poll.
+  if grep -Eq -- "$marker" "$log"; then return; fi
+  echo "powercut-qemu: missing guest output $marker" >&2
+  tail -n 60 "$log" >&2
   exit 1
-fi
-if ! kill -0 "$first_pid" 2>/dev/null; then
-  echo "powercut-qemu: first QEMU exited before the forced power cut" >&2
-  tail -n 120 "$first_log" >&2 || true
-  exit 1
-fi
-kill -TERM "$first_pid"
+}
+
+boot() {
+  log="$1"
+  deadline=$((SECONDS + timeout_seconds))
+  mkfifo "$run_dir/input"
+  exec 3<>"$run_dir/input"
+  "${qemu_command[@]}" <&3 3>&- >"$log" 2>&1 &
+  guest_pid=$!
+  rm -f "$run_dir/input"
+  await_output '\[ipc\] resident mfs endpoint=3 ready'
+  await_output 'micro> '
+  sleep "$startup_delay"
+}
+
+# Power loss is only meaningful after the exact write and sync acknowledgements.
+boot "$first_log"
+printf 'write /powercut %s\n' "$token" >&3
+await_output '^write:[[:space:]]+ok[[:space:]]*$'
+sleep "$input_delay"
+printf 'sync\n' >&3
+await_output '^sync:[[:space:]]+ok[[:space:]]*$'
+kill -TERM "$guest_pid"
+exec 3>&-
 for ((attempt = 0; attempt < 20; attempt++)); do
-  if ! kill -0 "$first_pid" 2>/dev/null; then
-    break
-  fi
+  if ! kill -0 "$guest_pid" 2>/dev/null; then break; fi
   sleep 0.25
 done
-if kill -0 "$first_pid" 2>/dev/null; then
-  kill -KILL "$first_pid" 2>/dev/null || true
+if kill -0 "$guest_pid" 2>/dev/null; then
+  echo "powercut-qemu: guest ignored SIGTERM" >&2
+  exit 1
 fi
-set +e
-wait "$first_pid"
-first_status=$?
-set -e
-first_pid=""
+first_status=0
+wait "$guest_pid" || first_status=$?
+guest_pid=""
 
 if grep -Eiq '\[panic\]|translation fault|allocator fault|guest did not reach shutdown' "$first_log"; then
   echo "powercut-qemu: first boot reported an unexpected failure" >&2
@@ -133,31 +128,25 @@ fi
 # Second boot: read the exact line emitted by cat, then perform a normal guest
 # shutdown.  Exact-line matching prevents the command echo from satisfying the
 # persistence assertion.
-timeout_bin=""
-if command -v timeout >/dev/null 2>&1; then
-  timeout_bin=timeout
-elif command -v gtimeout >/dev/null 2>&1; then
-  timeout_bin=gtimeout
-fi
-set +e
-if [[ -n "$timeout_bin" ]]; then
-  send_second_input | "$timeout_bin" --signal=TERM --kill-after=5s "${timeout_seconds}s" \
-    "${qemu_command[@]}" >"$second_log" 2>&1
-  second_status=$?
-else
-  runner="${MICROSYSTEM_TIMEOUT_BIN:-}"
-  if [[ -z "$runner" || ! -x "$runner" ]]; then
-    echo "powercut-qemu: timeout(1) is missing; set MICROSYSTEM_TIMEOUT_BIN" >&2
-    exit 2
+boot "$second_log"
+printf 'cat /powercut\n' >&3
+await_output "^${token}[[:space:]]*$"
+sleep "$input_delay"
+printf 'shutdown\n' >&3
+await_output '\[system\] shutdown'
+exec 3>&-
+while kill -0 "$guest_pid" 2>/dev/null; do
+  if (( SECONDS >= deadline )); then
+    echo "powercut-qemu: second boot timed out" >&2
+    exit 1
   fi
-  send_second_input | "$runner" "${timeout_seconds}s" "${qemu_command[@]}" >"$second_log" 2>&1
-  second_status=$?
-fi
-set -e
-
-if [[ "$second_status" -eq 124 || "$second_status" -eq 137 ]]; then
-  echo "powercut-qemu: second boot timed out" >&2
-  tail -n 120 "$second_log" >&2 || true
+  sleep 0.05
+done
+second_status=0
+wait "$guest_pid" || second_status=$?
+guest_pid=""
+if (( second_status != MICROSYSTEM_QEMU_SUCCESS )); then
+  echo "powercut-qemu: unexpected exit status $second_status" >&2
   exit 1
 fi
 if grep -Eiq '\[panic\]|translation fault|allocator fault|guest did not reach shutdown|terminating on signal 15' "$second_log"; then
@@ -170,16 +159,5 @@ if ! grep -Eqi '\[user\][[:space:]]+mfs1[[:space:]]+mounted[[:space:]]+via[[:spa
   tail -n 120 "$second_log" >&2 || true
   exit 1
 fi
-if ! grep -Eq "^${token}[[:space:]]*$" "$second_log"; then
-  echo "powercut-qemu: second boot did not read back the persisted token" >&2
-  tail -n 120 "$second_log" >&2 || true
-  exit 1
-fi
-if ! grep -Fq '[system] shutdown' "$second_log"; then
-  echo "powercut-qemu: second boot did not reach normal shutdown" >&2
-  tail -n 120 "$second_log" >&2 || true
-  exit 1
-fi
-
 echo "powercut-qemu: PASS token=$token first-status=$first_status second-status=$second_status"
 echo "powercut-qemu: first-log=$first_log second-log=$second_log"

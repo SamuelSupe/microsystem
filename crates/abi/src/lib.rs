@@ -151,7 +151,13 @@ pub enum Syscall {
     VirtualCommit = 43,
     NetworkInterfaceInfo = 44,
     IpcPeer = 45,
+    IpcTryRecv = 46,
+    SleepUntil = 47,
+    NotificationWaitMasked = 48,
 }
+
+/// SleepUntil flag for servers that poll more than one owned endpoint.
+pub const SLEEP_WAKE_ON_IPC: u64 = 1;
 
 #[repr(u64)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -338,6 +344,15 @@ pub mod filesystem {
     }
 
     impl Operation {
+        /// Budget for synchronous clients. Even a read can queue behind
+        /// writeback, which flushes data and the superblock separately.
+        pub const fn request_timeout_ns(self) -> u64 {
+            match self {
+                Self::FormatImage => 120_000_000_000,
+                _ => 25_000_000_000,
+            }
+        }
+
         pub const fn from_u64(value: u64) -> Option<Self> {
             match value {
                 1 => Some(Self::Stat),
@@ -541,6 +556,8 @@ pub mod script {
     pub const FLAG_INTERRUPT: u32 = 1 << 0;
     pub const FLAG_OUTPUT_READY: u32 = 1 << 1;
     pub const FLAG_EXIT_READY: u32 = 1 << 2;
+    /// File/eval completion and REPL input share a bit in mutually exclusive modes.
+    pub const EVENT_COMPLETE: u64 = 1 << 0;
     pub const EVENT_INPUT: u64 = 1 << 0;
     pub const EVENT_OUTPUT: u64 = 1 << 1;
     pub const EVENT_EXIT: u64 = 1 << 2;
@@ -586,6 +603,15 @@ pub mod gui {
     pub const VERSION: u16 = 1;
     pub const WIDTH: u32 = 1024;
     pub const HEIGHT: u32 = 768;
+    pub const MENU_HEIGHT: u32 = 30;
+    pub const DOCK_HEIGHT: u32 = 80;
+    pub const TITLE_HEIGHT: u32 = 32;
+    pub const WORK_AREA: Rect = Rect {
+        x: 0,
+        y: MENU_HEIGHT as i32,
+        width: WIDTH,
+        height: HEIGHT - MENU_HEIGHT - DOCK_HEIGHT,
+    };
     pub const COMMAND_BYTES: usize = 64 * 1024;
     pub const EVENT_BYTES: usize = 4096;
     pub const MAX_COMMANDS: usize = 4096;
@@ -618,6 +644,52 @@ pub mod gui {
         LaunchApplication = 10,
         ClipboardRead = 11,
         ClipboardWrite = 12,
+        /// Windowd requests a read-only sample over the monitor event endpoint.
+        MonitorSample = 13,
+    }
+
+    /// The monitor owns SystemInfo. The compositor only receives these
+    /// display counters. Counts fit the resident task and 4 KiB frame limits.
+    #[derive(Clone, Copy, Default)]
+    pub struct MonitorSample {
+        pub free_frames: u32,
+        pub cpu_count: u16,
+        pub runnable: u8,
+        pub blocked: u8,
+        pub heap_used: u64,
+        pub heap_total: u64,
+        pub irq_count: u64,
+        pub ipc_calls: u64,
+    }
+
+    impl MonitorSample {
+        pub fn encode(stats: &super::SystemStats) -> [u64; 6] {
+            let counts = stats.free_frames.min(u32::MAX as u64)
+                | ((stats.cpu_count as u64) << 32)
+                | ((stats.runnable_threads.min(255) as u64) << 48)
+                | ((stats.blocked_threads.min(255) as u64) << 56);
+            [
+                counts,
+                stats.kernel_heap_used,
+                stats.kernel_heap_total,
+                stats.irq_count,
+                stats.ipc_calls,
+                0,
+            ]
+        }
+
+        pub fn decode(words: [u64; 6]) -> Option<Self> {
+            (words[5] == 0 && words[2] > 0).then_some(Self {
+                free_frames: words[0] as u32,
+                cpu_count: (words[0] >> 32) as u16,
+                runnable: (words[0] >> 48) as u8,
+                blocked: (words[0] >> 56) as u8,
+                heap_used: words[1],
+                heap_total: words[2],
+                irq_count: words[3],
+                ipc_calls: words[4],
+            })
+        }
     }
 
     #[repr(u16)]
@@ -662,6 +734,20 @@ pub mod gui {
         Icon = 5,
         SetClip = 6,
     }
+
+    /// Text commands use `argument` to opt into widget typography. A zero
+    /// argument keeps the canvas origin and its fixed-width character grid.
+    #[repr(u32)]
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub enum TextStyle {
+        Monospace = 0,
+        Label = 1,
+        Button = 2,
+        Field = 3,
+    }
+
+    pub const ASCII_ADVANCE: u32 = 9;
+    pub const WIDE_ADVANCE: u32 = 18;
 
     #[repr(C)]
     #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

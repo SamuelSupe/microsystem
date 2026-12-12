@@ -46,7 +46,7 @@ fn request(
     request.words[2] = word;
     request.caps[0] = boot_cap::NETWORK_FILESYSTEM_FRAME;
     let mut reply = Message::new(0, 0);
-    let deadline = microsystem_user_rt::clock_now()?.saturating_add(5_000_000_000);
+    let deadline = microsystem_user_rt::clock_now()?.saturating_add(operation.request_timeout_ns());
     microsystem_user_rt::ipc_call(
         boot_cap::FILESYSTEM_ENDPOINT,
         &request,

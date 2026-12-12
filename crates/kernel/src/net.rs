@@ -94,6 +94,20 @@ fn activate_device(platform: PlatformInfo, device: pci::Device, index: usize) ->
         platform.pcie_mmio_bytes,
     )
     .map_err(|_| ())?;
+    // Hotplugged NICs bypass the initial devmgr scan. Their queues are
+    // polled and must not assert the block driver's shared INTx line.
+    const PCI_COMMAND_INTX_DISABLE: u16 = 1 << 10;
+    let config = platform.pcie_base + ((device.bus as usize) << 20);
+    let command = pci::read16(config, device.slot, device.function, 4);
+    if command & PCI_COMMAND_INTX_DISABLE == 0 {
+        pci::write16(
+            config,
+            device.slot,
+            device.function,
+            4,
+            command | PCI_COMMAND_INTX_DISABLE,
+        );
+    }
     let stream_id = platform.stream_id(device.requester_id()).ok_or(())?;
     smmu::map_gui_aux_page(
         stream_id,
@@ -233,13 +247,16 @@ fn refresh() {
                 }
                 let config = platform.pcie_base + ((device.pci.bus as usize) << 20);
                 let command = pci::read16(config, device.pci.slot, device.pci.function, 4);
+                // Quiesce bus mastering and BAR decoding while the function
+                // still exists. Read back the command before cutting slot power.
                 pci::write16(
                     config,
                     device.pci.slot,
                     device.pci.function,
                     4,
-                    command & !4,
+                    command & !0x7,
                 );
+                let _ = pci::read16(config, device.pci.slot, device.pci.function, 4);
                 crate::pci_bridges::finish_eject(platform.pcie_base, device.pci.bus);
             }
             if !present || eject || read8(device.transport.common + 20) & STATUS_DRIVER_OK == 0 {

@@ -17,7 +17,7 @@ use microsystem_abi::{
 };
 use microsystem_mica::PermissionSet;
 use microsystem_shell::{Command as ShellCommand, parse};
-use rand::{CryptoRng, RngCore};
+use rand::{TryCryptoRng, TryRng};
 use zssh::ed25519_dalek::SigningKey;
 use zssh::{AuthMethod, Behavior, PublicKey, Request, SecretKey, Transport};
 
@@ -697,7 +697,8 @@ async fn run_ssh_mica_repl(channel: &mut zssh::Channel<'_, '_, ServerBehavior>) 
     let pid = reply.words[0];
     let region = reply.caps[0];
     let transferred = reply.caps[1];
-    let notification = match microsystem_user_rt::cap_copy(transferred, Rights::WRITE) {
+    let rights = Rights(Rights::READ.0 | Rights::WRITE.0);
+    let notification = match microsystem_user_rt::cap_copy(transferred, rights) {
         Ok(notification) => notification,
         Err(_) => {
             let _ = microsystem_user_rt::cap_delete(transferred);
@@ -707,42 +708,46 @@ async fn run_ssh_mica_repl(channel: &mut zssh::Channel<'_, '_, ServerBehavior>) 
         }
     };
     let _ = microsystem_user_rt::cap_delete(transferred);
-    if wait_ssh_repl_output(region).is_err() {
+    if wait_ssh_repl_output(notification) != Ok(script::EVENT_OUTPUT) {
         let _ = kill_script(pid);
         cleanup_script_handles(region, notification);
         return mica_cli_error(channel, b"mica: REPL did not become ready\r\n").await;
     }
+    let result = interact_ssh_repl(channel, region, notification).await;
+    if result.is_err() {
+        let _ = kill_script(pid);
+    }
+    let status = wait_script_status(pid).unwrap_or(1);
+    cleanup_script_handles(region, notification);
+    result.map(|()| status as u32)
+}
+
+async fn interact_ssh_repl(
+    channel: &mut zssh::Channel<'_, '_, ServerBehavior>,
+    region: microsystem_abi::CapHandle,
+    notification: microsystem_abi::CapHandle,
+) -> Result<(), ()> {
     write_repl_output(channel, region).await?;
     channel.write_all_stdout(b"mica> ").await.map_err(|_| ())?;
 
     let mut line = [0u8; 4096];
     let mut length = 0usize;
-    let mut disconnected = false;
     loop {
         let mut byte = [0u8; 1];
-        match channel.read_exact_stdin(&mut byte).await {
-            Ok(0) | Err(_) => {
-                disconnected = true;
-                break;
-            }
-            Ok(_) => {}
+        if channel.read_exact_stdin(&mut byte).await.map_err(|_| ())? == 0 {
+            // Treat a clean input EOF like Ctrl-D, even after a partial line.
+            length = 0;
+            byte[0] = 4;
         }
         match byte[0] {
             b'\r' | b'\n' => {
                 channel.write_all_stdout(b"\r\n").await.map_err(|_| ())?;
                 let exit = &line[..length] == b"exit";
-                if send_ssh_repl_input(region, notification, &line[..length]).is_err() {
-                    disconnected = true;
-                    break;
-                }
+                send_ssh_repl_input(region, notification, &line[..length]).map_err(|_| ())?;
                 length = 0;
-                let bits = wait_ssh_repl_output(region);
+                let bits = wait_ssh_repl_output(notification).map_err(|_| ())?;
                 write_repl_output(channel, region).await?;
-                if exit || bits.is_ok_and(|bits| bits & script::EVENT_EXIT != 0) {
-                    break;
-                }
-                if bits.is_err() {
-                    disconnected = true;
+                if exit || bits & script::EVENT_EXIT != 0 {
                     break;
                 }
                 channel.write_all_stdout(b"mica> ").await.map_err(|_| ())?;
@@ -755,8 +760,8 @@ async fn run_ssh_mica_repl(channel: &mut zssh::Channel<'_, '_, ServerBehavior>) 
                     .map_err(|_| ())?;
             }
             4 if length == 0 => {
-                let _ = send_ssh_repl_input(region, notification, b"exit");
-                let _ = wait_ssh_repl_output(region);
+                send_ssh_repl_input(region, notification, b"exit").map_err(|_| ())?;
+                wait_ssh_repl_output(notification).map_err(|_| ())?;
                 write_repl_output(channel, region).await?;
                 break;
             }
@@ -775,12 +780,7 @@ async fn run_ssh_mica_repl(channel: &mut zssh::Channel<'_, '_, ServerBehavior>) 
             _ => {}
         }
     }
-    if disconnected {
-        let _ = kill_script(pid);
-    }
-    let status = wait_script_status(pid).unwrap_or(if disconnected { 130 } else { 1 });
-    cleanup_script_handles(region, notification);
-    Ok(status as u32)
+    Ok(())
 }
 
 fn send_ssh_repl_input(
@@ -811,39 +811,22 @@ fn send_ssh_repl_input(
     microsystem_user_rt::notification_signal(notification, script::EVENT_INPUT)
 }
 
-fn wait_ssh_repl_output(region: microsystem_abi::CapHandle) -> Result<u64, Status> {
-    let deadline = microsystem_user_rt::clock_now()
-        .unwrap_or(0)
-        .saturating_add(61_000_000_000);
+fn wait_ssh_repl_output(notification: microsystem_abi::CapHandle) -> Result<u64, Status> {
+    let deadline = microsystem_user_rt::clock_now()?.saturating_add(61_000_000_000);
     loop {
-        if let Some(bits) = ssh_repl_event(region)? {
-            return Ok(bits);
-        }
-        let now = microsystem_user_rt::clock_now().unwrap_or(deadline);
+        let now = microsystem_user_rt::clock_now()?;
         if now >= deadline || !NetdStream::connected() {
             return Err(Status::TimedOut);
         }
-        let _ = microsystem_user_rt::yield_now();
+        match microsystem_user_rt::notification_wait_masked(
+            notification,
+            script::EVENT_OUTPUT | script::EVENT_EXIT,
+            now.saturating_add(50_000_000).min(deadline),
+        ) {
+            Err(Status::TimedOut) => {}
+            result => return result,
+        }
     }
-}
-
-fn ssh_repl_event(region: microsystem_abi::CapHandle) -> Result<Option<u64>, Status> {
-    microsystem_user_rt::frame_map(
-        region,
-        SCRIPT_SESSION_VA,
-        Rights(Rights::READ.0 | Rights::WRITE.0),
-    )?;
-    microsystem_user_rt::fence();
-    let header = unsafe { &*(SCRIPT_SESSION_VA as *const script::SessionHeaderV1) };
-    let flags = header.flags;
-    microsystem_user_rt::frame_unmap(region, SCRIPT_SESSION_VA)?;
-    Ok(if flags & script::FLAG_EXIT_READY != 0 {
-        Some(script::EVENT_EXIT)
-    } else if flags & script::FLAG_OUTPUT_READY != 0 {
-        Some(script::EVENT_OUTPUT)
-    } else {
-        None
-    })
 }
 
 async fn write_repl_output(
@@ -1033,22 +1016,8 @@ async fn run_mica_session(
     if !wait_for_script_completion(pid, completion, completion_deadline) {
         let _ = kill_script(pid);
     }
-    let exit_status = loop {
-        let mut wait = Message::new(protocol::PROCESS, process::Operation::Wait as u16);
-        wait.words[0] = pid;
-        let mut reply = Message::new(protocol::PROCESS, 0);
-        if authorized_call(boot_cap::PROCESS_ENDPOINT, &wait, &mut reply, 0).is_err() {
-            break 1;
-        }
-        match reply.words[5] as i64 {
-            value if value == Status::Ok as i64 => break reply.words[0] as u32,
-            value if value == Status::Busy as i64 => {
-                let _ = microsystem_user_rt::yield_now();
-            }
-            _ => break 1,
-        }
-    };
-    if microsystem_user_rt::frame_map(
+    let exit_status = wait_script_status(pid).unwrap_or(1) as u32;
+    let result = if microsystem_user_rt::frame_map(
         session,
         SCRIPT_SESSION_VA,
         Rights(Rights::READ.0 | Rights::WRITE.0),
@@ -1063,12 +1032,14 @@ async fn run_mica_session(
                 bytes,
             )
         };
-        channel.write_all_stdout(output).await.map_err(|_| ())?;
+        let result = channel.write_all_stdout(output).await.map_err(|_| ());
         let _ = microsystem_user_rt::frame_unmap(session, SCRIPT_SESSION_VA);
-    }
-    let _ = microsystem_user_rt::cap_delete(completion);
-    let _ = microsystem_user_rt::cap_delete(session);
-    Ok(exit_status)
+        result
+    } else {
+        Err(())
+    };
+    cleanup_script_handles(session, completion);
+    result.map(|()| exit_status)
 }
 
 fn wait_for_script_completion(
@@ -1082,7 +1053,11 @@ fn wait_for_script_completion(
             return false;
         }
         let slice = now.saturating_add(50_000_000).min(deadline);
-        match microsystem_user_rt::notification_wait(notification, slice) {
+        match microsystem_user_rt::notification_wait_masked(
+            notification,
+            script::EVENT_COMPLETE | script::EVENT_EXIT,
+            slice,
+        ) {
             Ok(_) => return true,
             Err(Status::TimedOut) => {}
             Err(_) => return false,
@@ -1257,31 +1232,32 @@ impl Behavior for ServerBehavior {
 }
 
 struct KernelRandom;
-impl RngCore for KernelRandom {
-    fn next_u32(&mut self) -> u32 {
+impl TryRng for KernelRandom {
+    type Error = core::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
         let mut b = [0; 4];
-        self.fill_bytes(&mut b);
-        u32::from_le_bytes(b)
+        self.try_fill_bytes(&mut b)?;
+        Ok(u32::from_le_bytes(b))
     }
-    fn next_u64(&mut self) -> u64 {
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
         let mut b = [0; 8];
-        self.fill_bytes(&mut b);
-        u64::from_le_bytes(b)
+        self.try_fill_bytes(&mut b)?;
+        Ok(u64::from_le_bytes(b))
     }
-    fn fill_bytes(&mut self, dest: &mut [u8]) {
+
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), Self::Error> {
         if !SSH_FIRST_RANDOM.swap(true, Ordering::AcqRel) {
             let _ = microsystem_user_rt::debug_write(b"[ssh] transport random ready=true\n");
         }
         for chunk in dest.chunks_mut(256) {
             microsystem_user_rt::random_fill(boot_cap::RANDOM_SOURCE, chunk).unwrap();
         }
-    }
-    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand::Error> {
-        self.fill_bytes(dest);
         Ok(())
     }
 }
-impl CryptoRng for KernelRandom {}
+impl TryCryptoRng for KernelRandom {}
 
 #[derive(Clone, Copy)]
 struct NetdStream {
@@ -1320,11 +1296,9 @@ impl NetdStream {
                         connection: reply.words[0],
                     };
                 }
-                Ok(()) if reply.words[5] as i64 == Status::Busy as i64 => {
-                    let _ = microsystem_user_rt::yield_now();
-                }
                 _ => {
-                    let _ = microsystem_user_rt::yield_now();
+                    let now = microsystem_user_rt::clock_now().unwrap_or(0);
+                    let _ = microsystem_user_rt::sleep_until(now.saturating_add(5_000_000));
                 }
             }
         }
@@ -1372,6 +1346,15 @@ impl NetdStream {
 
 #[derive(Debug)]
 struct StreamError;
+
+impl core::fmt::Display for StreamError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("SSH transport I/O failed")
+    }
+}
+
+impl core::error::Error for StreamError {}
+
 impl embedded_io_async::Error for StreamError {
     fn kind(&self) -> ErrorKind {
         ErrorKind::Other

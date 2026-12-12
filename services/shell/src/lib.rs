@@ -232,7 +232,10 @@ pub fn network_command(
     request.words[0] = arguments.len() as u64;
     request.caps[0] = frame;
     let mut reply = Message::new(protocol::NETWORK, 0);
-    let deadline = microsystem_user_rt::clock_now()?.saturating_add(15_000_000_000);
+    // netd persists a configuration change with two synchronous MFS calls.
+    let save_budget = microsystem_abi::filesystem::Operation::Write.request_timeout_ns()
+        + microsystem_abi::filesystem::Operation::Fsync.request_timeout_ns();
+    let deadline = microsystem_user_rt::clock_now()?.saturating_add(save_budget + 5_000_000_000);
     microsystem_user_rt::ipc_call(boot_cap::NETWORK_ENDPOINT, &request, &mut reply, deadline)?;
     if reply.words[5] as i64 != 0 {
         return Err(match reply.words[5] as i64 {

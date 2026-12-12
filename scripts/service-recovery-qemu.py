@@ -11,6 +11,7 @@ import subprocess
 import time
 import http.server
 import threading
+import tempfile
 
 root = pathlib.Path(__file__).resolve().parent.parent
 os.chdir(root)
@@ -21,6 +22,16 @@ profiles = {'aarch64': ('aarch64-unknown-none-softfloat', 'virt-7.2,virtualizati
 if arch not in profiles: raise SystemExit('unsupported architecture')
 target, machine, cpu = profiles[arch]
 kernel = root / ('target/' + target + '/release/microsystem-kernel')
+benchmark = os.environ.get('MICROSYSTEM_RECOVERY_PERF_ONLY') == '1'
+late_join = os.environ.get('MICROSYSTEM_LATE_JOIN_KERNEL')
+if late_join:
+    if arch != 'riscv64':
+        raise SystemExit('the delayed primary regression requires RISC-V')
+    kernel = root / late_join
+elif benchmark and os.environ.get('MICROSYSTEM_BENCH_KERNEL'):
+    if arch == 'x86_64':
+        raise SystemExit('x86_64 boots the ISO, rebuild it for a different kernel')
+    kernel = root / os.environ['MICROSYSTEM_BENCH_KERNEL']
 source_image = root / os.environ.get('MICROSYSTEM_DISK_PATH', 'build/microsystem.img')
 artifact = os.environ.get('MICROSYSTEM_RECOVERY_ARTIFACT', 'service-recovery')
 if not re.fullmatch(r'[a-z0-9-]{1,48}', artifact): raise SystemExit('invalid recovery artifact name')
@@ -30,9 +41,14 @@ log_path = root / ('target/' + artifact + '.log')
 socket_path = root / ('target/' + artifact + '-qmp.sock')
 log = log_path.open('wb')
 socket_path.unlink(missing_ok=True)
+identity_only = os.environ.get('MICROSYSTEM_RECOVERY_IDENTITY_ONLY') == '1'
+network_only = os.environ.get('MICROSYSTEM_RECOVERY_NETWORK_ONLY') == '1'
+# QEMU 10.0.2 and 10.0.13 can abort in iotlb_to_section on Q35 PCIe
+# removal under MTTCG. Serialize only this hotplug profile, retaining two vCPUs.
+tcg = 'single' if network_only and arch == 'x86_64' else 'multi'
 arguments = [
     'qemu-system-' + arch, '-machine', machine,
-    '-cpu', cpu, '-accel', 'tcg,thread=multi', '-smp', '2', '-m', '256M',
+    '-cpu', cpu, '-accel', 'tcg,thread=' + tcg, '-smp', '2', '-m', '256M',
     '-display', 'none', '-vnc', '127.0.0.1:' + os.environ.get('MICROSYSTEM_RECOVERY_VNC_DISPLAY', '9'), '-serial', 'stdio', '-monitor', 'none',
     '-qmp', 'unix:' + str(socket_path) + ',server=on,wait=off', '-L', '/usr/lib/ipxe/qemu',
     '-no-reboot',
@@ -42,7 +58,8 @@ arguments = [
 if arch == 'aarch64': arguments += ['-semihosting-config', 'enable=on,target=native', '-kernel', str(kernel)]
 elif arch == 'riscv64': arguments += ['-bios', 'default', '-kernel', str(kernel)]
 else:
-    arguments += ['-device', 'intel-iommu,intremap=on,caching-mode=on,device-iotlb=on',
+    arguments += ['-vga', 'none', '-global', 'ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off',
+        '-device', 'intel-iommu,intremap=on,caching-mode=on,device-iotlb=on',
         '-device', 'isa-debug-exit,iobase=0xf4,iosize=0x04', '-boot', 'd', '-cdrom', 'build/microsystem-x86_64.iso']
 for device, address, options in [
     ('virtio-blk-pci', 2, 'drive=disk0,'), ('virtio-gpu-pci', 3, ''),
@@ -51,10 +68,8 @@ for device, address, options in [
     ('virtio-rng-pci', 7, 'rng=rng0,'),
 ]:
     arguments += ['-device', f'{device},{options}disable-legacy=on,iommu_platform=on,romfile=,addr={address}']
-identity_only = os.environ.get('MICROSYSTEM_RECOVERY_IDENTITY_ONLY') == '1'
 if identity_only:
     arguments[arguments.index('user,id=net0,restrict=off')] = 'user,id=net0,restrict=off,hostfwd=tcp:127.0.0.1:2228-:22'
-network_only = os.environ.get('MICROSYSTEM_RECOVERY_NETWORK_ONLY') == '1'
 if network_only:
     arguments += ['-netdev', 'user,id=net1,net=10.0.3.0/24,ipv6-net=fec1::/64,restrict=off',
         '-device', 'virtio-net-pci,id=nic1,netdev=net1,mac=52:54:00:12:34:57,disable-legacy=on,iommu_platform=on,romfile=,addr=8']
@@ -100,6 +115,25 @@ if network_only:
             dns_fixture.sendto(answer, peer)
     threading.Thread(target=dns_reply, daemon=True).start()
 
+flush_only = os.environ.get('MICROSYSTEM_RECOVERY_FLUSH_ONLY') == '1'
+if flush_only:
+    scratch = tempfile.TemporaryDirectory()
+    control = pathlib.Path(scratch.name)
+    endpoint = control / 'disk.sock'
+    backend = subprocess.Popen(
+        ['nbdkit', '-f', '--exit-with-parent', '-t', '1', '-U', str(endpoint),
+         'python', 'scripts/flush_backend.py'],
+        env={**os.environ, 'MICROSYSTEM_FLUSH_DIR': str(control),
+             'MICROSYSTEM_FLUSH_IMAGE': str(image)})
+    deadline = time.monotonic() + 10
+    while not endpoint.exists():
+        if backend.poll() is not None or time.monotonic() >= deadline:
+            raise RuntimeError('nbdkit flush backend did not start')
+        time.sleep(0.05)
+    arguments[arguments.index('-drive') + 1] = (
+        f'if=none,file=nbd:unix:{endpoint},format=raw,cache=writeback,id=disk0')
+
+expected_block_timeouts = 0
 print(json.dumps({'phase': 'start', 'kernel_sha256': hashlib.sha256(kernel.read_bytes()).hexdigest(), 'arch': arch}), flush=True)
 gate_started = time.monotonic()
 guest = subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=log, stderr=log)
@@ -111,19 +145,138 @@ def wait_marker(marker, after=0, timeout=120):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         contents = serial_contents()
-        if b'[panic]' in contents or b'DMA fault' in contents:
-            raise RuntimeError('guest panic or DMA fault')
+        if (b'[panic]' in contents or b'DMA fault' in contents or
+                contents.count(b'[block] DMA completion timeout') > expected_block_timeouts):
+            raise RuntimeError('guest panic, DMA fault or block timeout')
         if marker in contents[after:]:
             return contents
         if guest.poll() is not None:
             raise RuntimeError(f'guest exited: {guest.returncode}')
-        time.sleep(0.05)
+        time.sleep(0.005 if benchmark else 0.05)
     raise RuntimeError(f'missing marker {marker!r}')
+
+def serial(command, marker, timeout=120):
+    before = len(serial_contents())
+    guest.stdin.write(command.encode() + b'\n')
+    guest.stdin.flush()
+    return wait_marker(marker, before, timeout)
+
+def shutdown_guest():
+    serial('shutdown', b'[system] shutdown', 30)
+    guest.wait(timeout=30)
+    if guest.returncode != (33 if arch == 'x86_64' else 0):
+        raise RuntimeError(f'unexpected guest exit: {guest.returncode}')
+
+def benchmark_desktop():
+    # Include boot and recovery in the result, even if a later phase fails.
+    ready = wait_marker(b'online=13/13 switches=')
+    boot = time.monotonic() - gate_started
+    ready = wait_marker(b'[service] root task ready')
+    switches = re.search(rb'online=13/13 switches=(\d+)', ready)
+    print(json.dumps({'phase': 'online', 'seconds': round(boot, 3),
+        'switches': int(switches.group(1)), 'degraded': b' degraded ' in ready,
+        'seed_sha256': hashlib.sha256(source_image.read_bytes()).hexdigest()}), flush=True)
+
+    def sample():
+        before = len(serial_contents())
+        data = serial('sysinfo', b'micro> ', 20)[before:]
+        match = re.search(rb'free_frames=(\d+).*? ipc=(\d+)', data)
+        if not match:
+            raise RuntimeError('incomplete sysinfo response')
+        return time.monotonic(), int(match.group(1)), int(match.group(2))
+
+    def qemu_cpu_seconds():
+        try:
+            # Linux procfs fields 14 and 15, after the parenthesized process name.
+            fields = pathlib.Path(f'/proc/{guest.pid}/stat').read_text().rsplit(')', 1)[1].split()
+            return (int(fields[11]) + int(fields[12])) / os.sysconf('SC_CLK_TCK')
+        except (OSError, ValueError, IndexError):
+            return None
+
+    time.sleep(1.5)
+    start, free, calls = sample()
+    cpu_start = qemu_cpu_seconds()
+    time.sleep(3)
+    end, after, total = sample()
+    cpu_end = qemu_cpu_seconds()
+    elapsed = end - start
+    cpu_percent = None
+    if cpu_start is not None and cpu_end is not None:
+        cpu_percent = round(100 * (cpu_end - cpu_start) / elapsed, 2)
+    print(json.dumps({'phase': 'idle', 'ipc_per_second': round((total - calls) / elapsed, 1),
+                      'qemu_cpu_percent': cpu_percent, 'sample_seconds': round(elapsed, 3),
+                      'free_frames': free, 'free_frame_change': after - free}), flush=True)
+    samples = []
+    for n in range(8):
+        value = f'proof-{n}-ok'
+        start = time.monotonic()
+        serial('write /proof ' + value, b'write: ok', 20)
+        serial('fsync /proof', b'fsync: ok', 20)
+        samples.append(round(1000 * (time.monotonic() - start), 2))
+        serial('cat /proof', b'\n' + value.encode() + b'\r\n', 20)
+    print(json.dumps({'phase': 'write-fsync', 'milliseconds': samples, 'readbacks': len(samples)}), flush=True)
+    before = len(serial_contents())
+    start = time.monotonic()
+    serial('service restart block', b'service: block accepted', 20)
+    wait_marker(b'[ipc] resident mfs endpoint=3 ready', before, 90)
+    fs_time = time.monotonic() - start
+    wait_marker(b'[gui] windowd ready', before, 90)
+    gui_time = time.monotonic() - start
+    serial('cat /proof', b'\n' + value.encode() + b'\r\n', 20)
+    shutdown_guest()
+    print(json.dumps({'phase': 'recovery', 'mfs_seconds': round(fs_time, 3),
+        'gui_seconds': round(gui_time, 3), 'readback': value, 'guest_exit': guest.returncode}))
 
 try:
     wait_marker(b'[gui] terminal window ready', timeout=int(os.environ.get('MICROSYSTEM_STARTUP_TIMEOUT', '120')))
     wait_marker(b'[service] shell ready')
     print(json.dumps({'phase': 'desktop-ready', 'elapsed_seconds': round(time.monotonic() - gate_started, 3)}), flush=True)
+    if late_join:
+        wait_marker(b'[sched] late join with preempted init sp=', timeout=2)
+        wait_marker(b'online=13/13 switches=')
+        serial('uptime', b'uptime:')
+        shutdown_guest()
+        print(json.dumps({'preempted_init_resumed': True, 'guest_exit': guest.returncode}))
+        raise SystemExit(0)
+    if flush_only:
+        wait_marker(b'online=13/13 switches=')
+        serial('sync', b'sync: ok')
+        barriers = [control / 'data', control / 'publish']
+        for barrier in barriers:
+            barrier.touch()
+        started = time.monotonic()
+        serial('write /flush-proof committed', b'write: ok')
+        serial('fsync /flush-proof', b'fsync: ok', 30)
+        elapsed = time.monotonic() - started
+        if any(barrier.exists() for barrier in barriers) or elapsed < 12:
+            raise RuntimeError('fsync returned before the delayed flush completed')
+        serial('service status block', b'block online starts=1 ')
+        serial('cat /flush-proof', b'\ncommitted\r\n')
+
+        # Stall the data barrier before publication of the next superblock.
+        expected_block_timeouts = 1
+        (control / 'hold').touch()
+        before = len(serial_contents())
+        stalled_at = time.monotonic()
+        serial('append /flush-proof -partial', b'[block] DMA completion timeout flushing', 25)
+        stalled = time.monotonic() - stalled_at
+        if not (control / 'pending').exists() or b'append: ok' in serial_contents()[before:]:
+            raise RuntimeError('stalled write was not held until block recovery')
+        (control / 'release').touch()
+        wait_marker(b'append: failed', before)
+        wait_marker(b'[ipc] resident mfs endpoint=3 ready', before)
+        wait_marker(b'[gui] windowd ready', before)
+        serial('cat /flush-proof', b'\ncommitted\r\n')
+        serial('append /flush-proof -after', b'append: ok')
+        serial('cat /flush-proof', b'\ncommitted-after\r\n')
+        shutdown_guest()
+        print(json.dumps({'delayed_flushes': 2, 'delayed_fsync_seconds': round(elapsed, 3),
+                          'stalled_flush_seconds': round(stalled, 3),
+                          'previous_commit_preserved': True, 'recovered_write': True}))
+        raise SystemExit(0)
+    if benchmark:
+        benchmark_desktop()
+        raise SystemExit(0)
     client = socket.socket(socket.AF_UNIX)
     client.connect(str(socket_path))
     stream = client.makefile('rwb', buffering=0)
@@ -173,12 +326,6 @@ try:
             wait_marker(marker, before)
         time.sleep(0.3)
 
-    def serial(command, marker, timeout=120):
-        before = len(serial_contents())
-        guest.stdin.write(command.encode() + b'\n')
-        guest.stdin.flush()
-        return wait_marker(marker, before, timeout)
-
     def service_state(name, starts, state='online'):
         deadline = time.monotonic() + 120
         while time.monotonic() < deadline:
@@ -227,8 +374,18 @@ try:
         click(100, 137)
         chord('a')
         chord('c')
-        click(530, 137)
-        chord('a')
+        # A click and its shortcut can arrive in the same input batch.
+        events = [
+            {'type': 'abs', 'data': {'axis': 'x', 'value': int(530 * 32767 / 1023)}},
+            {'type': 'abs', 'data': {'axis': 'y', 'value': int(137 * 32767 / 767)}},
+            {'type': 'btn', 'data': {'down': True, 'button': 'left'}},
+            {'type': 'btn', 'data': {'down': False, 'button': 'left'}},
+        ]
+        for code, down in [('ctrl', True), ('a', True), ('a', False), ('ctrl', False)]:
+            events.append({'type': 'key', 'data': {'down': down, 'key': {'type': 'qcode', 'data': code}}})
+        before_focus = len(serial_contents())
+        qmp('input-send-event', {'events': events})
+        wait_marker(b'[mica] gui pointer widget=', before_focus, 5)
         chord('v')
         click(100, 137)
         chord('a')
@@ -279,14 +436,17 @@ try:
             raise RuntimeError('desktop rounds must be 1..20')
         for _ in range(rounds):
             desktop_gate()
-        serial('shutdown', b'[system] shutdown')
-        guest.wait(timeout=30)
+        shutdown_guest()
         print(json.dumps({'multiple_windows': True, 'window_quota_reuse': True,
             'cross_window_widgets_rejected': True, 'clipboard': True,
-            'pinyin_composition': True, 'utf8_editing': True, 'rounds': rounds, 'guest_exit': guest.returncode}))
+            'pinyin_composition': True, 'utf8_editing': True, 'click_and_select_batch': True,
+            'rounds': rounds, 'guest_exit': guest.returncode}))
         raise SystemExit(0)
 
     if identity_only:
+        reconnects = int(os.environ.get('MICROSYSTEM_IDENTITY_ROUNDS', '36'))
+        if not 1 <= reconnects <= 2048:
+            raise RuntimeError('identity reconnects must be 1..2048')
         wait_marker(b'[identity] accounts loaded roles=enforced')
         private_key = root / 'build/ssh/id_ed25519'
         private_key.chmod(0o600)
@@ -299,6 +459,7 @@ try:
             if expected is not None and (result.returncode != 0 or expected not in result.stdout):
                 raise RuntimeError(f'SSH {user} failed: {result.returncode} {result.stdout!r} {result.stderr!r}')
             return result
+        service_state('sshd', 1)
         ssh('micro', 'uptime', b'uptime:')
         serial('user add alice operator', b'user: add saved')
         key_hex = (root / 'build/ssh-authorized-key.bin').read_bytes().hex()
@@ -321,12 +482,22 @@ try:
             raise RuntimeError('disabled account authenticated')
         serial('user enable alice', b'user: enable saved')
         import select
-        live = subprocess.Popen(ssh_args('alice', '')[:-1], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        ready = b''; deadline = time.monotonic() + 30
-        while b'micro> ' not in ready and time.monotonic() < deadline:
-            if select.select([live.stdout], [], [], 1)[0]: ready += os.read(live.stdout.fileno(), 4096)
-            if live.poll() is not None: break
-        if b'micro> ' not in ready: raise RuntimeError('live SSH shell did not authenticate')
+        def live_shell(user):
+            session = subprocess.Popen(ssh_args(user, '')[:-1], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            ready = b''
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                if select.select([session.stdout], [], [], 1)[0]:
+                    ready += os.read(session.stdout.fileno(), 4096)
+                if b'micro> ' in ready:
+                    return session
+                if session.poll() is not None:
+                    break
+            session.kill()
+            session.wait()
+            raise RuntimeError('live SSH shell did not authenticate')
+        live = live_shell('alice')
         serial('user key-remove alice 0', b'user: key-remove saved')
         if live.wait(timeout=15) == 0: raise RuntimeError('revoked live SSH session did not terminate')
         if ssh('alice', 'uptime').returncode == 0:
@@ -335,30 +506,44 @@ try:
         serial('user role alice operator', b'user: role saved')
         ssh('alice', """mica -e 'print("identity-key-rotation-ok")'""", b'identity-key-rotation-ok')
         serial('user host-key rotate', b'SSH host key rotated')
-        time.sleep(2)
-        ssh('alice', 'uptime', b'uptime:')
+        service_state('sshd', 2)
+        # Connect as soon as the replacement is online, then keep the same
+        # shell across the registry's one-second restart check.
+        fresh = live_shell('alice')
+        try:
+            time.sleep(1.3)
+            output, error = fresh.communicate(b'uptime\nexit\n', timeout=30)
+            if fresh.returncode != 0 or b'uptime:' not in output:
+                raise RuntimeError(f'fresh SSH shell lost after rotation: {output!r} {error!r}')
+        finally:
+            if fresh.poll() is None:
+                fresh.kill()
+                fresh.wait()
         serial('service restart mfs', b'service: mfs accepted')
-        time.sleep(2)
         service_state('mfs', 2)
+        # MFS is online before netd and the new SSH listener have recovered.
+        service_state('netd', 2)
+        service_state('sshd', 3)
         ssh('alice', 'uptime', b'uptime:')
         serial('user list', b'alice uid=1001')
         serial('user audit', b'action=key-remove subject=alice')
-        serial('shutdown', b'[system] shutdown')
-        guest.wait(timeout=30)
+        shutdown_guest()
         stream.close(); client.close(); socket_path.unlink(missing_ok=True)
-        guest = subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=log, stderr=log)
         before = len(serial_contents())
+        guest = subprocess.Popen(arguments, stdin=subprocess.PIPE, stdout=log, stderr=log)
         wait_marker(b'[identity] accounts loaded roles=enforced', before)
         wait_marker(b'[service] shell ready', before)
+        service_state('sshd', 1)
         ssh('alice', 'uptime', b'uptime:')
         serial('user list', b'alice uid=1001')
         serial('user audit', b'action=host-key-rotated subject=sshd')
-        for _ in range(36): ssh('alice', 'uptime', b'uptime:')
-        serial('shutdown', b'[system] shutdown')
-        guest.wait(timeout=30)
+        for _ in range(reconnects):
+            ssh('alice', 'uptime', b'uptime:')
+        shutdown_guest()
         print(json.dumps({'accounts_persisted': True, 'roles_enforced': True, 'private_file_denied': True,
             'disabled_account_denied': True, 'key_revocation': True, 'live_session_revoked': True, 'host_key_rotation': True,
-            'filesystem_recovery': True, 'audit_persisted': True, 'cold_boots': 2, 'ssh_reconnect_rounds': 36, 'guest_exit': guest.returncode}))
+            'fresh_session_survived_restart_poll': True,
+            'filesystem_recovery': True, 'audit_persisted': True, 'cold_boots': 2, 'ssh_reconnect_rounds': reconnects, 'guest_exit': guest.returncode}))
         raise SystemExit(0)
 
     if os.environ.get('MICROSYSTEM_RECOVERY_SOAK_ONLY') == '1':
@@ -381,6 +566,9 @@ try:
             serial('service restart netd', b'service: netd accepted')
             service_state('netd', iteration + 2)
             wait_marker(b'[net] netd ready ipv4=10.0.2.15', before)
+            # A dependency restart must not strand the healthy SSH service
+            # after its eighth teardown, or skew free-memory samples mid-boot.
+            service_state('sshd', iteration + 2)
             before = len(serial_contents())
             serial('sysinfo', b'micro> ')
             match = re.search(rb'free_frames=(\d+)', serial_contents()[before:])
@@ -391,9 +579,8 @@ try:
         stable = [row['free_frames'] for row in samples[2:]]
         if max(stable) - min(stable) > 64: raise RuntimeError('physical memory drift exceeds 64 pages after warmup')
         serial('cat /data/soak', b'cycle')
-        serial('shutdown', b'[system] shutdown')
-        guest.wait(timeout=30)
-        print(json.dumps({'soak_rounds': rounds, 'file_native_network_lifecycles': True, 'memory_drift_pages': max(stable) - min(stable), 'samples': samples, 'guest_exit': guest.returncode}))
+        shutdown_guest()
+        print(json.dumps({'soak_rounds': rounds, 'file_native_network_lifecycles': True, 'sshd_online_after_each_restart': True, 'memory_drift_pages': max(stable) - min(stable), 'samples': samples, 'guest_exit': guest.returncode}))
         raise SystemExit(0)
 
     if os.environ.get('MICROSYSTEM_RECOVERY_VFS_ONLY') == '1':
@@ -433,11 +620,29 @@ try:
         service_state('mfs', 3)
         serial('mount', b'/mnt/a /volumes/a.img ro')
         serial('cat /mnt/a/note', b'one-two')
-        serial('shutdown', b'[system] shutdown')
-        guest.wait(timeout=30)
+        before = len(serial_contents())
+        restart_time = time.monotonic()
+        serial('service restart block', b'service: block accepted')
+        wait_marker(b'[ipc] resident block endpoint=2 ready', before)
+        wait_marker(b'[ipc] resident mfs endpoint=3 ready', before)
+        wait_marker(b'[gui] windowd ready', before)
+        recovered = round(time.monotonic() - restart_time, 3)
+        service_state('block', 2)
+        service_state('mfs', 4)
+        serial('mount', b'/mnt/a /volumes/a.img ro')
+        serial('mount', b'/mnt/ab /volumes/ab.img rw')
+        serial('cat /mnt/a/note', b'one-two')
+        serial('stat /mnt/a/note', b'mode=640 uid=1234 gid=56 modified=')
+        serial('write /mnt/a/note denied', b'write: failed')
+        serial('cat /mnt/ab/note', b'other')
+        serial('append /mnt/ab/note -live', b'append: ok')
+        serial('fsync /mnt/ab/note', b'fsync: ok')
+        serial('cat /mnt/ab/note', b'other-live')
+        shutdown_guest()
         print(json.dumps({'multiple_volumes': True, 'prefix_isolation': True,
             'cross_volume_rename_rejected': True, 'backing_image_protected': True,
-            'metadata_persisted': True, 'readonly_persisted': True, 'restart_rounds': 2,
+            'metadata_persisted': True, 'readonly_persisted': True, 'restart_rounds': 3,
+            'mounted_block_restart_seconds': recovered,
             'guest_exit': guest.returncode}))
         raise SystemExit(0)
 
@@ -483,31 +688,25 @@ try:
         serial('net dhcp 52:54:00:12:34:56', b'network configuration saved')
         wait_marker(b'[net] netd ready ipv4=10.0.2.15', before)
         qmp('netdev_add', {'type': 'user', 'id': 'net2', 'net': '10.0.4.0/24', 'ipv6-prefix': 'fec2::', 'ipv6-prefixlen': 64})
-        qmp('device_add', {'driver': 'virtio-net-pci', 'id': 'nic2', 'netdev': 'net2',
-            'bus': 'net-port', 'addr': '0', 'mac': '52:54:00:12:34:58',
-            'disable-legacy': 'on', 'iommu_platform': True, 'romfile': ''})
-        time.sleep(2)
-        wait_marker(b'[net] netd ready ipv4=10.0.4.15')
-        serial('net status', b'interface=2 mac=52:54:00:12:34:58 link=true')
-        serial('curl http://10.0.4.2:18980/', b'maturity-network-ok')
-        before = len(serial_contents())
-        qmp('device_del', {'id': 'nic2'})
-        wait_marker(b'[net] interface removed/reset index=2', before, 30)
-        for _ in range(2):
+        cycles = int(os.environ.get('MICROSYSTEM_HOTPLUG_ROUNDS', '3'))
+        if not 1 <= cycles <= 128:
+            raise RuntimeError('hotplug rounds must be 1..128')
+        for _ in range(cycles):
             before = len(serial_contents())
             qmp('device_add', {'driver': 'virtio-net-pci', 'id': 'nic2', 'netdev': 'net2',
                 'bus': 'net-port', 'addr': '0', 'mac': '52:54:00:12:34:58',
                 'disable-legacy': 'on', 'iommu_platform': True, 'romfile': ''})
             wait_marker(b'[net] netd ready ipv4=10.0.4.15', before)
+            network_state(b'interface=2 mac=52:54:00:12:34:58 link=true')
             serial('curl http://10.0.4.2:18980/', b'maturity-network-ok')
             before = len(serial_contents())
             qmp('device_del', {'id': 'nic2'})
             wait_marker(b'[net] interface removed/reset index=2', before, 30)
-        serial('shutdown', b'[system] shutdown')
-        guest.wait(timeout=30)
+        shutdown_guest()
         print(json.dumps({'dhcp_interfaces': 2, 'ipv6_slaac': True, 'ipv6_tcp': True, 'ipv6_udp': True, 'ipv6_dns': True, 'stale_handles_rejected': True,
             'static_config_persisted': True, 'multiple_routes': True, 'link_failover': True,
-            'invalid_gateway_rejected': True, 'device_hotplug': True, 'device_remove': True, 'hotplug_rounds': 3, 'guest_exit': guest.returncode}))
+            'invalid_gateway_rejected': True, 'device_hotplug': True, 'device_remove': True, 'hotplug_rounds': cycles,
+            'tcg_thread': tcg, 'guest_exit': guest.returncode}))
         raise SystemExit(0)
 
     service_state('terminal', 1)
@@ -637,17 +836,22 @@ try:
     wait_marker(b'[gui] terminal command completed asynchronous=true', before, 10)
     terminal('uptime', b'[gui] terminal command executed name=uptime')
     qmp('screendump', {'filename': str(root / ('target/' + artifact + '-restored.png')), 'format': 'png'})
-    guest.stdin.write(b'shutdown\n')
-    guest.stdin.flush()
-    guest.wait(timeout=30)
+    shutdown_guest()
     print(json.dumps({'physical_oom_atomic': True, 'memory_reusable_after_pressure': True, 'native_install_update_rollback': True, 'native_corruption_rejected': True, 'async_cancel': True, 'terminal_reconnect': True, 'db_hold_resume': True,
         'network_restart': True, 'storage_dependency_recovery': True, 'guest_exit': guest.returncode}))
 
 finally:
+    if flush_only:
+        (control / 'release').touch()
     if guest.poll() is None:
         guest.terminate()
         try:
             guest.wait(timeout=5)
         except subprocess.TimeoutExpired:
             guest.kill()
+            guest.wait()
+    if flush_only:
+        backend.terminate()
+        backend.wait(timeout=10)
+        scratch.cleanup()
     log.close()

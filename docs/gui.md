@@ -8,7 +8,9 @@ db`; the serial manifest starts `devmgr,console,block,mfs,db,shell,netd,sshd`,
 and GUI adds `windowd,terminal,files,monitor`. The image contains 25 bootfs
 entries (24 static ELFs plus `etc/services`). Dynamic application slots have
 capacity sixteen and begin at PID 14. The desktop is fixed at 1024×768 XRGB8888
-and is presented through windowd's EL0 VirtIO-GPU path.
+and is presented through windowd's EL0 VirtIO-GPU path. On x86_64, the GUI
+profile sets `-vga none` so VNC and QMP both display the VirtIO scanout
+instead of the Q35 firmware console.
 
 ## Device and capability boundary
 
@@ -32,12 +34,22 @@ dedicated GUI endpoint. The endpoint is registered by init and bound to the
 session PID/token; a message cannot forge its client identity. The framebuffer,
 GPU BAR, input queues, DMA, IRQ and raw device syscalls remain inaccessible.
 
+The interpreter reads the event ring before blocking on `EVENT_GUI`. The
+serial and SSH launchers wait independently for completion or exit. Moving
+the pointer or focusing a window therefore leaves its launcher asleep.
+If the interpreter exits unexpectedly, init signals exit during reclamation.
+
 There are three built-in clients (Terminal, Files and Monitor) and up to eight
 dynamic Mica clients. Each dynamic client owns up to four windows, for a desktop
 capacity of 35 windows. Each window has its own display list, sequence, root and
 focus; widgets cannot be shared across windows. Closing a window releases its
 widgets and scene. Ending a client unregisters its endpoint and reclaims all its
 windows and command/event resources; slots can be reused.
+
+For clicks and key presses pending at the same input poll, the click establishes
+focus before the shortcut is delivered. The desktop test submits a click on the
+second field and Ctrl+A in a single QMP request, then checks that pasting
+replaces its contents.
 
 The desktop clipboard stores up to 4,096 bytes of UTF-8 text for the current
 windowd session. Mica exposes `gui.clipboard.read()` and `.write(text)`; focused
@@ -61,12 +73,11 @@ UTF-8 character boundaries.
 
 ### Desktop launchers
 
-The desktop has a fixed five-entry icon registry owned by init: Terminal (id 1),
-Files (id 2), Monitor (id 3), Reader (id 4) and Editor (id 5). The first three
-icons are at the lower-left;
-Reader is at `(864,650)` and Editor at `(940,650)`, each 64×64. The drawing
-`Icon` command above is only a validated display-list primitive; it does not
-register or launch applications. Clicking a built-in icon focuses/restores its
+The centered Dock has five 64×64 hit targets. From left to right, the icon
+centers are Terminal (376, 728), Files (444, 728), Monitor (512, 728), Reader
+(580, 728) and Editor (648, 728). Their application IDs are 1 through 5.
+The `Icon` drawing command paints a validated display-list primitive. Only the
+launcher handles app activation. Clicking a built-in icon focuses/restores its
 existing window. Reader and Editor clicks send only the enum application id
 over the init-owned `GUI_LAUNCH_ENDPOINT` (capability slot 84); init selects the
 fixed script path, manifest and entry policy for that id. Windowd deduplicates
@@ -85,25 +96,36 @@ lifecycle as any dynamic Mica client; a subsequent click can reuse the slot.
 
 ### Visual presentation
 
-The 1024×768 desktop is code-drawn in windowd with a layered light-blue
-gradient, a pale system bar and a centered Dock-like task area. Windows use
-rounded corners, an offset drop shadow, a bordered 28-pixel title bar and
-separate active/inactive chrome; the active title surface is `#f7f9fc` with a
-macOS blue focus border, while inactive titles use a muted gray surface. The
-title controls are left-aligned 12×12 red, yellow and green traffic lights, and
-the bottom-right resize grip remains available. Focus is also reflected by the
-Dock button fill and its blue accent strip, so a minimized window remains
-discoverable without changing the window protocol or geometry contract.
+![Desktop captured from the AArch64 guest](assets/microsystem-vnc.png)
 
-The five launcher cards use distinct code-drawn symbols (terminal prompt,
-folder, meter bars, reader pages and editor sheet) rather than a shared generic
-glyph. The built-in Terminal, Files and Monitor clients draw bounded content
-panels: a dark console with an accent rail, a light places/sidebar and file rows,
-and CPU/memory/storage meters. Mica's retained widgets use the same light panel,
-input and system-blue palette; focused buttons, text inputs, checkboxes and
-lists receive a two-pixel accent outline, while selected list rows use a pale
-blue fill. These are renderer-level visuals only; the GUI ABI, launch endpoint,
-capability boundary and validated display-list commands remain unchanged.
+Windowd draws the mountain and lake background from a row-indexed, run-length
+encoded image generated at build time. The top 30 pixels hold the active tasks,
+account, input method and UTC clock. The bottom 80 pixels are reserved for the
+Dock. Maximizing a window uses the remaining 1024×658 area. The 32-pixel title
+bar contains close, minimize and maximize/restore controls. Drag the lower-right
+grip to resize a normal window. Select a minimized window in the top strip to
+restore its previous state, including maximization. Alt+Tab cycles focus.
+
+The Terminal starts with a dark command area, the guest architecture and
+shortcut hints. Files opens `/.system/examples/mica` and lists real directories
+and file sizes through MFS. Click a place, folder or file to navigate. The wheel
+and arrow keys scroll, Enter opens the selection, Backspace or Escape goes up,
+and F5 refreshes. Text previews are limited to the first 4 KiB. The viewer
+reports binary data, missing entries and access errors. Switching desktop
+identities clears the previous selection and preview.
+
+Monitor obtains a sample from its own SystemInfo capability about once a second
+while visible. It displays free physical memory, kernel heap use, CPU and
+thread counts, interrupts and an IPC rate history. The first sample is a total.
+A transient miss keeps the last reading for less than three seconds. A longer
+gap resets the history until the service responds again.
+
+Windowd uses embedded antialiased ASCII masks for labels, values and monospaced
+text. [Font sources and regeneration](../assets/fonts/README.md) describe the
+offline inputs. The retained Mica controls use the same fonts and focus colors.
+The top strip reserves a target for each task and gives spare space to longer
+titles. Rendering, hover and click handling use the same bounds. Long captions
+preserve a suffix. Pinyin choices can occupy a second row.
 
 The Terminal command surface is `ls/list [path]`, `cat/read <path>`,
 `stat <path>`, `touch/create <path>`, `cp <source> <destination>`,
@@ -128,18 +150,17 @@ newest lines. The serial shell and GUI terminal share the same filesystem
 parser and aliases. The GUI prompt starts on a separate line even when a
 file's content has no trailing newline; this does not modify the file itself.
 
-The materialized-paths review also tightened redraw and event behavior without
-changing the GUI wire contract: windowd dirty-region culling skips
-non-intersecting windows, display lists, icons and taskbar work, while Files
-and Monitor block on event IPC (`wait=event-blocked`) instead of spinning on
-`yield`. OrbStack QEMU TCG remains functional/regression evidence for these
-bounded changes, not a native-hardware performance benchmark.
-
-The GUI-performance renderer additionally merges overlapping damage, redraws
-only local `DesktopVisual` windows for drag/resize/focus/Terminal updates, and
-culls clean display-list command/text/glyph work. Its Unifont cache is 2-way
-set-associative and input delivery is batched at 16 events; these changes do
-not alter the ABI, permission or endpoint protocol.
+The compositor tracks damage from the old and new window bounds, title
+changes, pointer movement and live samples. Overlapping regions merge
+transitively. Up to six separated regions can be presented independently.
+Small updates share a transfer when their bounding box fits in 1,024 pixels
+(4 KiB at XRGB8888). This keeps a short cursor move together even during a
+separate Monitor refresh. Larger groups also merge if the bounding rectangle
+adds at most 25% overdraw. The compositor skips covered backgrounds and
+unrelated windows, display lists and glyphs. When the displayed memory, CPU
+count and heap gauge stay the same, the regular Monitor layout refreshes
+only the IPC, thread and interrupt section. Each input batch processes up
+to 16 events.
 
 ## GUI wire contract
 
@@ -155,16 +176,17 @@ and capped at 60 Hz; validated damage rectangles bound the redraw region.
 The six drawing commands are `Clear`, `FillRect`, `StrokeRect`, `Text`, `Icon`
 and `SetClip`. Events in the SPSC ring are `PointerMove`, `PointerButton`,
 `PointerWheel`, `Key`, `TextInput`, `Focus`, `Configure`, `Expose` and
-`CloseRequested`. Pointer moves may be coalesced when the ring is full; button,
-key, configure, expose and close events are retained with bounded backpressure.
-The window server supplies title bars, borders, focus, z-order, drag/resize,
-minimize, maximize, restore, taskbar and Alt+Tab. Client coordinates are always
-relative to the client area and clipped by windowd. Partial Present is bounded
-across user-rt, kernel, GPU and windowd; pointer movement contributes bounded
- damage, and pending input is batched at 16. The acceptance marker is
-`[gui] EL0 windowd partial-present=true rect=1024x720+0,48`; the renderer
-marker is `damage-merge=true local-window-damage=true command-cull=true
-glyph-cache=2way input-batch=16`; the net marker reports `rx-buffers=2`.
+`CloseRequested`. The producer publishes each complete event with a release
+store. Mica reads it with acquire ordering and returns the slot through the
+shared tail. Older clients may still send `EventConsumed`. A full queue drops
+pointer moves and counts them. Buttons, keys, text, configure, expose and close
+use bounded backpressure. A blocked text commit is retried before later input.
+
+The window server supplies focus, stacking, window controls and Alt+Tab.
+Client coordinates are relative to the clipped client area. The first partial
+Present depends on the first damaged region. The acceptance check requires a
+positive in-bounds rectangle smaller than a full frame. The renderer reports
+`damage-merge=true local-window-damage=true command-cull=true glyph-cache=2way input-batch=16`.
 
 Windowd loads `/.system/fonts/unifont-17.0.05.ufb` into a bounded 128-entry,
 2-way set-associative glyph cache. If the runtime font cannot be loaded it falls back to the built-in ASCII
@@ -229,17 +251,19 @@ Callbacks are ordinary Mica closures: captured state remains available across
 successive GUI events, which is used by the Reader's navigation/history
 controller.
 
-One Mica GUI script owns one top-level window and the retained widget tree. A
-close request first reaches the script as `CloseRequested`; init allows up to
-two seconds for cleanup before terminating the session and reclaiming all
-resources. The GUI host keeps callback values in its GC roots while yielding.
+A Mica script can own four top-level windows, each with its own widget tree.
+`window:run()` handles events for all of them and returns when its window
+closes. Closing any one window releases its widgets for reuse. On the last
+`CloseRequested`, init allows two seconds for cleanup before terminating a
+nonresponsive session.
 
 Focused `text_input` widgets support caret movement with Left/Right and
 Home/End, UTF-8 character deletion with Backspace/Delete, and Ctrl+A to select
 the whole field. Typing replaces a whole-field selection; clicking a field
 focuses it and places the caret at the end. Tab moves focus and Enter submits.
-The toolkit still has no clipboard integration, IME composition or candidate
-window, or pointer-positioned caret.
+Ctrl+C and Ctrl+X copy and cut a whole-field selection. Ctrl+V pastes from
+the shared clipboard. Ctrl+Space toggles Pinyin composition and its candidate
+list. Partial selection and pointer-positioned caret placement are unavailable.
 
 The shipped `/.system/examples/mica/browser.mica` demonstrates a complete
 single-window application assembled from these widgets. It uses a navigation
@@ -266,124 +290,28 @@ plus fsync without adding any GUI capability.
 
 ## Acceptance evidence
 
-The final OrbStack run passed `make build`, `make test` and `make fsck` (all exit
-0). Host suites were MFS 16/16, capability ABI 9/9,
-GUI command-stream 6/6, Desktop 9/9,
-kernel 11/11 and Mica 24/24 (**75/75 total**). The dynamic Counter gate reached these lifecycle
-markers in order:
+Run `make test-desktop` in the OrbStack workflow for repeated window creation,
+slot reuse, clipboard, Pinyin and UTF-8 editing. `scripts/gui-qemu.sh` exercises
+the full VNC-backed desktop, including real SSH and serial Mica clients. It
+works on a copy of the disk image and records serial, QMP and screenshot
+artifacts under `target/`.
 
-```text
-[gui] mica registration requested endpoint=0
-[gui] mica registration received endpoint=0
-[gui] mica client registered command=65536 event=4096 endpoint-isolated=true
-[mica] gui presented widgets=true atomic=true isolated=true
-[mica] vm returned=true
-[mica] exiting=true
-[gui] mica client unregistered endpoint=0 resources-reclaimed=true
-```
+The pixel checks decode PPM or PNG frames. They check terminal help, counter
+edits, window geometry, focus restoration and the original client's unchanged
+content after another client closes. Reader waits for both the expected
+document rows and the HTTP status before the next click. Its local fixture must
+receive two HTTP requests in total, with no request for the rejected link.
+Editor must save atomically, fsync, reload and close cleanly. The Dock check
+activates, restores, closes and relaunches Editor. The live clock and monitor
+are excluded from application comparisons.
 
-SSH status was 0; stdout was empty and stderr contained only the expected
-known-host warning. QMP clicked the button, entered ASCII and Unicode text,
-resized/maximized/restored/minimized the window, used the taskbar, and closed
-the window. All decoded screenshots were 1024×768 and produced CRCs:
-
-```text
-desktop  b1998cf3
-mica-pre 7d6a4f44
-button   e8128290
-ascii    9f1f4603
-unicode  60f7c6f6
-resize   f19b1e8d
-restore  957bdb75
-max      524aacc7
-min      083b1435
-taskbar  c9110363
-second-pre    cca2e7d6
-second-button 40858a7f
-second-text   a445076b
-after-close-reuse 35366f14
-stable-client 9014e4dd
-```
-
-Unicode codepoint accumulators delivered/rendered were `4`, `78`, `1250` and
-`20013`. The refreshed visual gate used active title color `#1e3b63`; geometry
-checks reported max `962`, active-title row `80` resize/restore `418`,
-minimized active-title row `90` equal to `0`, taskbar active row `750` equal to
-`121`, partial Present `1024x720+0,48`, and stable client crop `9014e4dd`.
-Endpoint 1 registered, presented and
-reclaimed twice and was reused; endpoint 0 was reclaimed. The second and third
-sessions were launched through the persistent serial shell while the first
-remained on SSH (sshd serves one session), proving GUI-session concurrency
-rather than SSH transport concurrency. No panic or DMA fault occurred and
-cleanup left no QEMU/container residue. The final MFS1 check was:
-
-```text
-MFS1 clean generation=2480 transactions=2323 entries=24 used_blocks=13431
-```
-
-The unified FP/SIMD acceptance logs are `target/unified-fp-simd-final.log` and
-`target/unified-fp-simd-fsck.log`; GUI/QMP details remain in `target/gui-qemu.log`
-and `target/gui-qemu.qmp.jsonl`.
-
-The GUI browser fixture served exactly one `GET /index.html` and one
-`GET /next.html`, rejected the cross-origin `evil` request, and observed two
-HTTP 200 Reader loads. The separate Mica network fixture recorded
-`GET /index.txt?browse=1` after fragment removal and DNS for `mica.test`; the
-Mica combo marker records raw resolve/TCP/UDP and POST denials plus trusted TLS,
-the presented root-chain, P-384 `CertificateVerify`, long CA DNS name and all
-four TLS rejection cases. Endpoint 1 registered, presented, reclaimed,
-and the script exited with status 0. Browser screenshot CRCs were `2286d988`
-(pre), `5dab179e` (same-origin link), and `f60453d9` (cross-origin rejection).
-The browser evidence is in `target/gui-browser-fixture.log`,
-`target/mica-dns-fixture.log`, `target/mica-qemu.log`,
-`target/unified-browser-public-internet-final.log` and
-`target/unified-browser-public-internet-fsck.log`.
-The public Reader image-bound capture
-[`target/browser-internet-reader-imagebound-final.png`](../target/browser-internet-reader-imagebound-final.png)
-shows `https://example.com/` with `HTTP 200 — https://example.com` and
-`# Example Domain`.
-
-The unified Terminal filesystem sequence was:
-
-```text
-[gui] terminal filesystem command=mkdir status=ok
-[gui] terminal filesystem command=write status=ok
-[gui] terminal filesystem command=stat status=ok
-[gui] terminal filesystem command=mv status=ok
-[gui] terminal filesystem command=cat status=ok
-[gui] terminal filesystem command=ls status=ok
-[gui] terminal filesystem command=rm status=ok
-[gui] terminal filesystem command=rm status=ok
-[gui] terminal filesystem command=sync status=ok
-```
-
-The Terminal help screenshot decoded to 1024×768 with 140 foreground rows and
-CRC `b3c61c67`, proving the 4 KiB shared-frame output path rather than the old
-40-byte inline reply. These markers and the final fsck tuple are in
-`target/unified-browser-public-internet-final.log` and
-`target/unified-browser-public-internet-fsck.log`.
-
-The Editor gate then reused the dynamic slot and passed pointer sequence
-`4, 5, 6, 10, 9`, two loads, one atomic/fsync save, reload, CloseRequested
-and endpoint reclaim with `mica: pid=14 status=0`. Its decoded full-frame
-CRCs for pre/focused/typed/apply/saved/reload were
-`3eeb31ac/5ea9fc60/dcccc6a3/da105c73/18f38838/7e895e1d`; the first-row
-persistence crop was `0a8ab59f` for both Apply and Reload.
-
-The dedicated desktop Editor-icon gate also exited 0. It observed application
-id 5 click/accept, endpoint request/receive/register and an atomic Present;
-duplicate click and minimize/restore did not create another session. Close
-reclaimed the endpoint, and a second click registered/presented/reclaimed a
-fresh session. Unified icon JSON reported launches=2, registrations=2,
-Presents=2 and reclaims=2. Screenshot CRCs were `d2a43609` (pre),
-`f31681cc` (active), `ed8a4c52` (restored) and `f31681cc` (restart).
-Filesystem read plus Present
-proved the document load; detached-session stdout was not used as a marker.
+See [performance and recovery evidence](desktop-performance.md) for test
+conditions and scope. QEMU TCG timings depend on host load.
 
 ## Deliberate limits
 
 The retained toolkit supports four windows per application. There are no popup/modal menus,
 tables/trees/tabs, drag-and-drop, predictive input, complex text shaping,
-arbitrary-font selection, image decoding, transparency, animation timelines,
+arbitrary-font selection, image decoding, per-client alpha, animation timelines,
 3D/GPU acceleration or dynamic native modules. Filesystem native ELF execution
 uses the `app` manager and currently has no native GUI toolkit binding.

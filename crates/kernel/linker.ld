@@ -53,7 +53,8 @@ SECTIONS
         *(.data .data.*)
     } :data
 
-    .bss ALIGN(4096) (NOLOAD) : AT(ADDR(.bss) - KERNEL_OFFSET)
+    /* The SMMUv3 stream tables include 16 KiB-aligned pages. */
+    .bss ALIGN(16384) (NOLOAD) : AT(ADDR(.bss) - KERNEL_OFFSET)
     {
         __bss_start = .;
         *(.bss .bss.* COMMON)

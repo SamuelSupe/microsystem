@@ -186,6 +186,13 @@ pub fn wait_for_event() {
         asm!("wfe", options(nomem, nostack));
     }
 }
+
+pub(crate) fn idle_until_interrupt() {
+    // Scheduler lock released, IRQs still masked until the exception return.
+    // A pending interrupt wakes WFI even if it arrived just before the wait.
+    unsafe { asm!("dsb sy", "wfi", options(nostack, preserves_flags)) }
+}
+
 pub fn send_event() {
     unsafe {
         asm!("sev", options(nomem, nostack));

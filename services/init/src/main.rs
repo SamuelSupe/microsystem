@@ -10,6 +10,7 @@ use microsystem_abi::{
     message_cap_move, process, protocol, script,
 };
 use microsystem_block::Operation as BlockOperation;
+mod gui_endpoint;
 mod identity;
 mod native;
 mod supervisor;
@@ -32,11 +33,10 @@ static SCRIPT_GUI_ENDPOINT_SLOTS: [AtomicU32; process::MAX_APPLICATIONS] =
     [const { AtomicU32::new(0) }; process::MAX_APPLICATIONS];
 static SCRIPT_GUI_CLOSE_DEADLINES: [AtomicU64; process::MAX_APPLICATIONS] =
     [const { AtomicU64::new(0) }; process::MAX_APPLICATIONS];
-static GUI_ENDPOINT_OWNERS: [AtomicU64; gui::MAX_DYNAMIC_CLIENTS] =
-    [const { AtomicU64::new(0) }; gui::MAX_DYNAMIC_CLIENTS];
 static GUI_AVAILABLE: AtomicU32 = AtomicU32::new(0);
 static DESKTOP_LAUNCH_PENDING: AtomicU32 = AtomicU32::new(0);
-const APPLICATION_WAIT_NS: u64 = 2_000_000_000;
+// Under TCG both virtual CPUs can be descheduled while the clock advances.
+const APPLICATION_WAIT_NS: u64 = 10_000_000_000;
 const DESKTOP_GUI_TIMEOUT_NS: u64 = 86_400_000_000_000;
 
 #[unsafe(no_mangle)]
@@ -93,9 +93,36 @@ pub extern "C" fn _start() -> ! {
     verify_privileged_fault();
     start_service("block", 3);
     start_service("mfs", 4);
+    let transport = delegate_block_transport();
+    let gui = transport.unwrap_or(false);
+    let mut identities = identity::Registry::new();
+    if transport.is_ok() {
+        // Mount and replay can take longer than an individual consumer's
+        // normal I/O deadline. Queue one readiness request before launching
+        // consumers that read their persistent settings only once.
+        let probe = Message::new(protocol::FILESYSTEM, filesystem::Operation::Stat as u16);
+        let mut reply = Message::new(protocol::FILESYSTEM, 0);
+        let deadline = microsystem_user_rt::clock_now()
+            .unwrap_or(0)
+            .saturating_add(supervisor::START_TIMEOUT_NS);
+        if microsystem_user_rt::ipc_call(
+            boot_cap::FILESYSTEM_ENDPOINT,
+            &probe,
+            &mut reply,
+            deadline,
+        )
+        .is_ok()
+            && reply.words[0] == 0x4d46_5331
+        {
+            identities.poll();
+        } else {
+            let _ = microsystem_user_rt::debug_write(
+                b"[service] root continuing without initial filesystem probe\n",
+            );
+        }
+    }
     start_service("db", 13);
     start_service("shell", 5);
-    let gui = delegate_block_transport().unwrap_or(false);
     start_service("netd", 12);
     start_service("sshd", 11);
     if gui {
@@ -114,81 +141,74 @@ pub extern "C" fn _start() -> ! {
     }
     let _ = microsystem_user_rt::debug_write(b"[ipc] resident procman endpoint=4 ready\n");
     let _ = microsystem_user_rt::service_online();
-    let mut pending_process = None;
-    let mut pending_script = None;
-    let mut pending_desktop_launch = None;
-    let mut pending_service = None;
-    let mut pending_native = None;
-    let mut pending_identity = None;
-    let mut identities = identity::Registry::new();
     let mut supervisor = supervisor::Supervisor::new();
+    let mut next_cleanup = 0;
     loop {
         identities.poll();
-        let _ = service_endpoint(
-            boot_cap::IDENTITY_ENDPOINT,
-            &mut pending_identity,
-            |request, reply| identities.request(request, reply),
-        );
-        for (name, status) in [
-            (
-                b"process".as_slice(),
-                service_process_endpoint(&mut pending_process),
-            ),
+        let mut active = service_endpoint(boot_cap::IDENTITY_ENDPOINT, |request, reply| {
+            identities.request(request, reply)
+        })
+        .unwrap_or(false);
+        for (name, result) in [
+            (b"process".as_slice(), service_process_endpoint()),
             (
                 b"script".as_slice(),
-                service_script_endpoint(&mut pending_script),
+                service_endpoint(boot_cap::SCRIPT_BROKER_ENDPOINT, handle_script),
             ),
             (
                 b"desktop-launch".as_slice(),
-                service_desktop_launch_endpoint(&mut pending_desktop_launch),
+                service_desktop_launch_endpoint(),
             ),
         ] {
-            if let Err(status) = status {
-                let _ = microsystem_user_rt::debug_write(b"[gui] desktop launcher broker=");
-                let _ = microsystem_user_rt::debug_write(name);
-                let _ = microsystem_user_rt::debug_write_u64(
-                    b" failed-status=",
-                    (status as i64).unsigned_abs(),
-                    b"\n",
-                );
-                microsystem_user_rt::exit(4);
+            match result {
+                Ok(handled) => active |= handled,
+                Err(status) => {
+                    let _ = microsystem_user_rt::debug_write(b"[init] broker=");
+                    let _ = microsystem_user_rt::debug_write(name);
+                    let _ = microsystem_user_rt::debug_write_u64(
+                        b" failed-status=",
+                        (status as i64).unsigned_abs(),
+                        b"\n",
+                    );
+                    microsystem_user_rt::exit(4);
+                }
             }
         }
-        let _ = service_endpoint(
-            boot_cap::SERVICE_ENDPOINT,
-            &mut pending_service,
-            |request, reply| supervisor.request(request, reply),
-        );
+        active |= service_endpoint(boot_cap::SERVICE_ENDPOINT, |request, reply| {
+            supervisor.request(request, reply)
+        })
+        .unwrap_or(false);
         supervisor.poll();
-        let _ = service_endpoint(
-            boot_cap::APPLICATION_ENDPOINT,
-            &mut pending_native,
-            native::request,
-        );
+        active |=
+            service_endpoint(boot_cap::APPLICATION_ENDPOINT, native::request).unwrap_or(false);
         launch_pending_desktop_application();
-        reap_script_sessions();
-        let _ = microsystem_user_rt::yield_now();
+        let now = microsystem_user_rt::clock_now().unwrap_or(0);
+        let check_close = now >= next_cleanup;
+        if check_close {
+            next_cleanup = now.saturating_add(100_000_000);
+            gui_endpoint::retry_retired();
+        }
+        reap_script_sessions(now, check_close);
+        if active {
+            let _ = microsystem_user_rt::yield_now();
+        } else {
+            let _ = microsystem_user_rt::ipc_wait_until(now.saturating_add(2_000_000));
+        }
     }
 }
 
-fn service_process_endpoint(pending: &mut Option<Message>) -> Result<(), Status> {
-    service_endpoint(
-        boot_cap::PROCESS_ENDPOINT,
-        pending,
-        |request, reply| match request.protocol {
+fn service_process_endpoint() -> Result<bool, Status> {
+    service_endpoint(boot_cap::PROCESS_ENDPOINT, |request, reply| {
+        match request.protocol {
             protocol::PROCESS => handle_process(request, reply),
             protocol::TIME => handle_time(request, reply),
             _ => Status::Invalid,
-        },
-    )
+        }
+    })
 }
 
-fn service_script_endpoint(pending: &mut Option<Message>) -> Result<(), Status> {
-    service_endpoint(boot_cap::SCRIPT_BROKER_ENDPOINT, pending, handle_script)
-}
-
-fn service_desktop_launch_endpoint(pending: &mut Option<Message>) -> Result<(), Status> {
-    service_endpoint(boot_cap::GUI_LAUNCH_ENDPOINT, pending, |request, _reply| {
+fn service_desktop_launch_endpoint() -> Result<bool, Status> {
+    service_endpoint(boot_cap::GUI_LAUNCH_ENDPOINT, |request, _reply| {
         if request.protocol != protocol::GUI
             || request.opcode != gui::Operation::LaunchApplication as u16
         {
@@ -347,40 +367,22 @@ fn report_desktop_launch(application: gui::Application, status: Status) {
 
 fn service_endpoint(
     endpoint: CapHandle,
-    pending: &mut Option<Message>,
     mut handler: impl FnMut(&Message, &mut Message) -> Status,
-) -> Result<(), Status> {
-    let mut request = if let Some(request) = pending.take() {
-        request
-    } else {
-        let now = microsystem_user_rt::clock_now()?;
-        let deadline = now.saturating_add(1_000_000);
+) -> Result<bool, Status> {
+    // Bound each batch so a busy broker cannot starve supervision or other
+    // callers. Every accepted request is replied to before changing endpoints.
+    for index in 0..8 {
         let mut request = Message::new(0, 0);
-        match microsystem_user_rt::ipc_recv(endpoint, &mut request, deadline) {
-            Err(Status::TimedOut) => return Ok(()),
+        match microsystem_user_rt::ipc_try_recv(endpoint, &mut request) {
+            Err(Status::Busy) => return Ok(index != 0),
             Err(status) => return Err(status),
-            Ok(()) => request,
+            Ok(()) => {}
         }
-    };
-    for batch_index in 0..8 {
         let mut reply = Message::new(request.protocol, request.opcode);
         reply.words[5] = handler(&request, &mut reply) as i64 as u64;
-        // At the batch boundary, reply with an already-expired receive
-        // deadline. This closes the kernel reply-to state without accepting a
-        // ninth request that would remain outstanding while init polls a
-        // different endpoint.
-        let deadline = if batch_index == 7 {
-            1
-        } else {
-            microsystem_user_rt::clock_now()?.saturating_add(1_000_000)
-        };
-        match microsystem_user_rt::ipc_reply_recv(endpoint, &reply, &mut request, deadline) {
-            Ok(()) => {}
-            Err(Status::TimedOut) => return Ok(()),
-            Err(status) => return Err(status),
-        }
+        microsystem_user_rt::ipc_reply(endpoint, &reply)?;
     }
-    Ok(())
+    Ok(true)
 }
 
 fn handle_time(request: &Message, reply: &mut Message) -> Status {
@@ -405,17 +407,15 @@ fn handle_time(request: &Message, reply: &mut Message) -> Status {
                 Ok(now) => now,
                 Err(status) => return status,
             };
-            let deadline = start.saturating_add(duration);
-            loop {
-                let now = match microsystem_user_rt::clock_now() {
-                    Ok(now) => now,
-                    Err(status) => return status,
-                };
-                if now >= deadline {
+            if let Err(status) = microsystem_user_rt::sleep_until(start.saturating_add(duration)) {
+                return status;
+            }
+            match microsystem_user_rt::clock_now() {
+                Ok(now) => {
                     reply.words[0] = now;
-                    return Status::Ok;
+                    Status::Ok
                 }
-                let _ = microsystem_user_rt::yield_now();
+                Err(status) => status,
             }
         }
         _ => Status::Invalid,
@@ -455,26 +455,25 @@ fn verify_process_kill() {
     let second = microsystem_user_rt::thread_start(spinner)
         .unwrap_or_else(|_| microsystem_user_rt::exit(21));
     remember_program(second, spinner);
-    let start = microsystem_user_rt::clock_now().unwrap_or(0);
-    while microsystem_user_rt::clock_now().unwrap_or(start) < start.saturating_add(20_000_000) {
-        let _ = microsystem_user_rt::yield_now();
-    }
-    let Ok((first_running, _, first_cpu_mask)) =
-        microsystem_user_rt::thread_status_with_cpu_mask(first)
-    else {
-        microsystem_user_rt::exit(22);
-    };
-    let Ok((second_running, _, second_cpu_mask)) =
-        microsystem_user_rt::thread_status_with_cpu_mask(second)
-    else {
-        microsystem_user_rt::exit(22);
+    let deadline = microsystem_user_rt::clock_now()
+        .unwrap_or(0)
+        .saturating_add(APPLICATION_WAIT_NS);
+    let (first_cpu_mask, second_cpu_mask) = loop {
+        let (Ok((true, _, a)), Ok((true, _, b))) = (
+            microsystem_user_rt::thread_status_with_cpu_mask(first),
+            microsystem_user_rt::thread_status_with_cpu_mask(second),
+        ) else {
+            microsystem_user_rt::exit(22);
+        };
+        if a != 0 && b != 0 && (a | b) == 0b11 {
+            break (a, b);
+        }
+        if !wait_for_probe_progress(deadline) {
+            let _ = microsystem_user_rt::debug_write(b"[proc] spinners did not run on both CPUs\n");
+            microsystem_user_rt::exit(22);
+        }
     };
     if first == second
-        || !first_running
-        || !second_running
-        || first_cpu_mask == 0
-        || second_cpu_mask == 0
-        || (first_cpu_mask | second_cpu_mask) != 0b11
         || microsystem_user_rt::thread_kill(first, -15).is_err()
         || !wait_for_status(first, -15)
         || !is_running(second)
@@ -516,6 +515,12 @@ fn remember_program(pid: u64, program: u64) {
     }
 }
 
+fn wait_for_probe_progress(deadline: u64) -> bool {
+    let now = microsystem_user_rt::clock_now().unwrap_or(deadline);
+    now < deadline
+        && microsystem_user_rt::sleep_until(now.saturating_add(1_000_000).min(deadline)).is_ok()
+}
+
 fn wait_for_status(pid: u64, expected: i64) -> bool {
     let deadline = microsystem_user_rt::clock_now()
         .unwrap_or(0)
@@ -523,10 +528,16 @@ fn wait_for_status(pid: u64, expected: i64) -> bool {
     loop {
         match microsystem_user_rt::thread_status(pid) {
             Ok((false, status)) => return status == expected,
-            Ok((true, _)) if microsystem_user_rt::clock_now().unwrap_or(deadline) < deadline => {
-                let _ = microsystem_user_rt::yield_now();
+            Ok((true, _)) if wait_for_probe_progress(deadline) => {}
+            Ok((true, _)) => {
+                let _ = microsystem_user_rt::debug_write_u64(
+                    b"[proc] boot probe timeout pid=",
+                    pid,
+                    b"\n",
+                );
+                return false;
             }
-            _ => return false,
+            Err(_) => return false,
         }
     }
 }
@@ -643,20 +654,8 @@ fn verify_privileged_fault() {
     let pid = microsystem_user_rt::thread_start(privprobe)
         .unwrap_or_else(|_| microsystem_user_rt::exit(23));
     remember_program(pid, privprobe);
-    let deadline = microsystem_user_rt::clock_now()
-        .unwrap_or_else(|_| microsystem_user_rt::exit(24))
-        .saturating_add(100_000_000);
-    loop {
-        match microsystem_user_rt::thread_status(pid) {
-            Ok((false, status)) if status == Status::Fault as i64 => break,
-            Ok((true, _)) => {
-                if microsystem_user_rt::clock_now().unwrap_or(deadline) >= deadline {
-                    microsystem_user_rt::exit(24);
-                }
-                let _ = microsystem_user_rt::yield_now();
-            }
-            _ => microsystem_user_rt::exit(25),
-        }
+    if !wait_for_status(pid, Status::Fault as i64) {
+        microsystem_user_rt::exit(24);
     }
     let _ = microsystem_user_rt::debug_write_u64(
         b"[isolation] privileged instruction task pid=",
@@ -844,7 +843,9 @@ fn verify_notification_blocking_wake() {
     }
     let start = microsystem_user_rt::clock_now().unwrap_or_else(|_| microsystem_user_rt::exit(37));
     let deadline = start.saturating_add(500_000_000);
-    if microsystem_user_rt::notification_wait(notification, deadline).ok() != Some(0x8)
+    if microsystem_user_rt::notification_signal(notification, 0x1).is_err()
+        || microsystem_user_rt::notification_wait_masked(notification, 0x8, deadline) != Ok(0x8)
+        || microsystem_user_rt::notification_poll(notification) != Ok(0x1)
         || microsystem_user_rt::clock_now()
             .unwrap_or_else(|_| microsystem_user_rt::exit(37))
             .saturating_sub(start)
@@ -915,16 +916,21 @@ fn delegate_block_transport() -> Result<bool, Status> {
         boot_cap::DEVMGR_VIRTIO_IRQ,
     ];
     let mut reply = Message::new(protocol::BLOCK, 0);
-    if microsystem_user_rt::ipc_call(
+    let result = microsystem_user_rt::ipc_call(
         boot_cap::DEVMGR_ENDPOINT,
         &request,
         &mut reply,
         microsystem_user_rt::clock_now()?.saturating_add(10_000_000_000),
-    )
-    .is_err()
-        || reply.protocol != protocol::BLOCK
-        || reply.words[5] as i64 != 0
-    {
+    );
+    if result.is_err() || reply.protocol != protocol::BLOCK || reply.words[5] as i64 != 0 {
+        let status = result
+            .err()
+            .map_or(reply.words[5] as i64, |error| error as i64);
+        let _ = microsystem_user_rt::debug_write_u64(
+            b"[devmgr] block configuration failed code=",
+            status.unsigned_abs(),
+            b"\n",
+        );
         return Err(Status::Io);
     }
     let _ = microsystem_user_rt::debug_write(
@@ -1446,7 +1452,7 @@ fn launch_script_session(
                 return status;
             }
         };
-        let endpoint_slot = match reserve_gui_endpoint(token) {
+        let endpoint_slot = match gui_endpoint::reserve(token) {
             Some(slot) => slot,
             None => {
                 let _ = microsystem_user_rt::cap_delete(events);
@@ -1459,8 +1465,8 @@ fn launch_script_session(
                 return Status::Busy;
             }
         };
-        if let Err(status) = initialize_gui_event_ring(events) {
-            release_gui_endpoint(endpoint_slot, token);
+        if let Err(status) = gui_endpoint::initialize_ring(events) {
+            gui_endpoint::release(endpoint_slot, token);
             let _ = microsystem_user_rt::cap_delete(events);
             let _ = microsystem_user_rt::cap_delete(commands);
             unregister_script_network(token);
@@ -1524,7 +1530,7 @@ fn launch_script_session(
                 b"\n",
             );
             if let Some((commands, events, endpoint_slot)) = gui_resources {
-                release_gui_endpoint(endpoint_slot, token);
+                gui_endpoint::release(endpoint_slot, token);
                 let _ = microsystem_user_rt::cap_delete(events);
                 let _ = microsystem_user_rt::cap_delete(commands);
             }
@@ -1547,7 +1553,7 @@ fn launch_script_session(
         return Status::Fault;
     }
     if let Some((commands, events, endpoint_slot)) = gui_resources {
-        if let Err(status) = register_script_gui(
+        if let Err(status) = gui_endpoint::register(
             endpoint_slot,
             pid,
             token,
@@ -1557,7 +1563,7 @@ fn launch_script_session(
             notification,
         ) {
             let _ = microsystem_user_rt::thread_kill(pid, -15);
-            release_gui_endpoint(endpoint_slot, token);
+            gui_endpoint::retire(endpoint_slot, token);
             let _ = microsystem_user_rt::cap_delete(events);
             let _ = microsystem_user_rt::cap_delete(commands);
             unregister_script_network(token);
@@ -1608,103 +1614,7 @@ fn identify_desktop_application(region: CapHandle) -> Option<gui::Application> {
     application
 }
 
-fn reserve_gui_endpoint(token: u64) -> Option<usize> {
-    GUI_ENDPOINT_OWNERS
-        .iter()
-        .enumerate()
-        .find_map(|(index, owner)| {
-            owner
-                .compare_exchange(0, token, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-                .then_some(index)
-        })
-}
-
-fn release_gui_endpoint(index: usize, token: u64) {
-    if let Some(owner) = GUI_ENDPOINT_OWNERS.get(index) {
-        let _ = owner.compare_exchange(token, 0, Ordering::AcqRel, Ordering::Acquire);
-    }
-}
-
-fn initialize_gui_event_ring(events: CapHandle) -> Result<(), Status> {
-    microsystem_user_rt::frame_map(
-        events,
-        script::GUI_EVENT_VA,
-        Rights(Rights::READ.0 | Rights::WRITE.0),
-    )?;
-    unsafe { core::ptr::write_bytes(script::GUI_EVENT_VA as *mut u8, 0, gui::EVENT_BYTES) };
-    let header = unsafe { &mut *(script::GUI_EVENT_VA as *mut gui::EventRingHeaderV1) };
-    *header = gui::EventRingHeaderV1 {
-        magic: gui::EVENT_MAGIC,
-        version: gui::VERSION,
-        capacity: gui::EVENT_CAPACITY as u16,
-        ..gui::EventRingHeaderV1::default()
-    };
-    microsystem_user_rt::frame_unmap(events, script::GUI_EVENT_VA)
-}
-
-fn register_script_gui(
-    endpoint_slot: usize,
-    pid: u64,
-    token: u64,
-    desktop_application: Option<gui::Application>,
-    commands: CapHandle,
-    events: CapHandle,
-    notification: CapHandle,
-) -> Result<(), Status> {
-    let _ = microsystem_user_rt::debug_write_u64(
-        b"[gui] mica registration requested endpoint=",
-        endpoint_slot as u64,
-        b"\n",
-    );
-    let mut request = Message::new(protocol::GUI, gui::Operation::RegisterClient as u16);
-    request.words[0] = endpoint_slot as u64;
-    request.words[1] = pid;
-    request.words[2] = token;
-    request.words[3] = desktop_application.map_or(0, |application| application as u64);
-    request.caps[0] = commands;
-    request.caps[1] = events;
-    request.caps[2] = notification;
-    let mut reply = Message::new(protocol::GUI, 0);
-    if let Err(status) =
-        microsystem_user_rt::ipc_call(boot_cap::GUI_CONFIG_ENDPOINT, &request, &mut reply, 0)
-    {
-        let _ = microsystem_user_rt::debug_write_u64(
-            b"[gui] mica registration IPC failed status=",
-            (status as i64).unsigned_abs(),
-            b"\n",
-        );
-        return Err(status);
-    }
-    let result = status_word(reply.words[5]);
-    if let Err(status) = result {
-        let _ = microsystem_user_rt::debug_write_u64(
-            b"[gui] mica registration rejected status=",
-            (status as i64).unsigned_abs(),
-            b"\n",
-        );
-    }
-    result
-}
-
-fn unregister_script_gui(endpoint_slot: usize, token: u64) {
-    let mut request = Message::new(protocol::GUI, gui::Operation::UnregisterClient as u16);
-    request.words[0] = endpoint_slot as u64;
-    request.words[2] = token;
-    let mut reply = Message::new(protocol::GUI, 0);
-    let deadline = microsystem_user_rt::clock_now()
-        .unwrap_or(1)
-        .saturating_add(100_000_000);
-    let _ = microsystem_user_rt::ipc_call(
-        boot_cap::GUI_CONFIG_ENDPOINT,
-        &request,
-        &mut reply,
-        deadline,
-    );
-}
-
-fn reap_script_sessions() {
-    let now = microsystem_user_rt::clock_now().unwrap_or(0);
+fn reap_script_sessions(now: u64, check_close: bool) {
     for slot in 0..process::MAX_APPLICATIONS {
         if SCRIPT_TOKENS[slot].load(Ordering::Acquire) == 0 {
             continue;
@@ -1717,6 +1627,9 @@ fn reap_script_sessions() {
             }
             Err(_) => continue,
             Ok((true, _)) => {}
+        }
+        if !check_close {
+            continue;
         }
         let events = CapHandle(SCRIPT_GUI_EVENTS[slot].load(Ordering::Acquire));
         if events == CapHandle::INVALID {
@@ -1915,8 +1828,7 @@ fn cleanup_script_session(pid: u64) {
     }
     let endpoint_slot = SCRIPT_GUI_ENDPOINT_SLOTS[slot].swap(0, Ordering::AcqRel);
     if endpoint_slot != 0 {
-        unregister_script_gui(endpoint_slot as usize - 1, token);
-        release_gui_endpoint(endpoint_slot as usize - 1, token);
+        gui_endpoint::retire(endpoint_slot as usize - 1, token);
     }
     SCRIPT_GUI_CLOSE_DEADLINES[slot].store(0, Ordering::Release);
     let events = CapHandle(SCRIPT_GUI_EVENTS[slot].swap(0, Ordering::AcqRel));
@@ -1929,6 +1841,8 @@ fn cleanup_script_session(pid: u64) {
     }
     let handle = CapHandle(notification.swap(0, Ordering::AcqRel));
     if handle != CapHandle::INVALID {
+        // A killed or faulted script cannot signal its launcher before exiting.
+        let _ = microsystem_user_rt::notification_signal(handle, script::EVENT_EXIT);
         let _ = microsystem_user_rt::cap_delete(handle);
     }
     if let Some(token) = SCRIPT_TOKENS.get(slot) {

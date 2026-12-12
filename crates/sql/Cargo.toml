@@ -5,6 +5,9 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[dependencies]
+microsystem-crc32c = { path = "../crc32c" }
+
 [features]
 default = ["std"]
 std = []

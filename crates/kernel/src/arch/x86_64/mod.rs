@@ -358,6 +358,12 @@ pub fn wait_for_event() {
     core::hint::spin_loop();
 }
 
+/// Called from the idle task's interrupt gate after releasing the scheduler lock.
+/// STI defers interrupt delivery until HLT, closing the wake-before-halt race.
+pub(crate) fn idle_until_interrupt() {
+    unsafe { asm!("sti", "hlt", "cli") }
+}
+
 pub fn send_event() {
     for cpu in 0..2 {
         send_reschedule(cpu);

@@ -144,7 +144,6 @@ qemu_command() {
     -m 256M \
     -nographic \
     "${MICROSYSTEM_QEMU_BOOT_ARGS[@]}" \
-    -kernel "$kernel" \
     -drive "if=none,file=$image,format=raw,cache=writeback,id=disk0" \
     -device "virtio-blk-pci,drive=disk0,${MICROSYSTEM_VIRTIO_PCI_OPTIONS}addr=2" \
     -netdev user,id=net0,restrict=on \
@@ -199,7 +198,8 @@ wait_for_prompt() {
   local wait_seconds="${3:-$timeout_seconds}"
   local deadline=$((SECONDS + wait_seconds))
   while (( SECONDS < deadline )); do
-    if grep -Fq -- 'micro> ' "$log" 2>/dev/null; then
+    if grep -Fq -- 'micro> ' "$log" 2>/dev/null &&
+       grep -Fq -- '[ipc] resident mfs endpoint=3 ready' "$log"; then
       return 0
     fi
     if [[ -n "$pid" ]] && ! kill -0 "$pid" 2>/dev/null; then
@@ -388,8 +388,8 @@ run_case() {
   fi
   local old_seen=0
   local new_seen=0
-  grep -Fxq -- "$recovery_token" "$second_log" && old_seen=1 || true
-  grep -Fxq -- "$new_token" "$second_log" && new_seen=1 || true
+  grep -Eq "^$recovery_token[[:space:]]*$" "$second_log" && old_seen=1 || true
+  grep -Eq "^$new_token[[:space:]]*$" "$second_log" && new_seen=1 || true
   if (( old_seen + new_seen != 1 )); then
     echo "fault-injection-qemu: $case_name recovery did not read exactly one old/new token (old=$old_seen new=$new_seen)" >&2
     tail -n 160 "$second_log" >&2 || true
@@ -524,7 +524,7 @@ run_gc_case() {
     tail -n 180 "$second_log" >&2 || true
     return 1
   fi
-  if ! grep -Fxq -- "$gc_proof_token" "$second_log"; then
+  if ! grep -Eq "^${gc_proof_token}[[:space:]]*$" "$second_log"; then
     echo "fault-injection-qemu: $case_name recovery did not read the exact gc-proof token" >&2
     tail -n 180 "$second_log" >&2 || true
     return 1

@@ -1,9 +1,16 @@
 # Runbook and acceptance model
 
+## Current desktop and recovery checks
+
+See the [measurement report](desktop-performance.md) for the measured kernels,
+workload, per-profile validation and remaining limits. For commands, start at
+[Build and run](#build-and-run). The October sections below preserve historical
+snapshots and their original evidence paths. They do not describe the latest run.
+
 ## Software/QEMU maturity phase, 2026-10-06
 
-The current implementation ledger is `.workflow/os-maturity/plan.md`. Physical
-machine acceptance is deferred by the user; remaining functionality stays open.
+The implementation ledger for this phase is `.workflow/os-maturity/plan.md`.
+Physical machine acceptance was outside this phase.
 
 ### Published snapshot status
 
@@ -52,7 +59,32 @@ current implementation gate covers DHCP, SLAAC/IPv6 TCP, longest-prefix routing,
 preferred-interface failover, persisted static configuration and invalid routes.
 The maturity ledger records the completed gate when runtime acceptance succeeds.
 
-The AArch64 `make test-recovery` gate uses an isolated disk copy and covers
+Run `make test-perf` to measure the guest on an isolated copy of its disk.
+The JSON records include the kernel and seed SHA-256 values, time until all
+13 services report online, degraded startup markers, idle IPC rate, free
+frames, QEMU CPU use, eight write/fsync durations and recovery of the last value after
+restarting block. On Linux, `qemu_cpu_percent` counts the QEMU process's user
+and system time during the idle sample, with 100% equal to one host CPU.
+It is `null` when procfs is unavailable. Archive the serial log `target/desktop-perf.log` alongside
+the JSON output. See [test method and results](desktop-performance.md).
+
+Run `make test-flush` to put an isolated disk copy behind a local nbdkit
+Python backend on a private Unix socket. The data and superblock flushes are
+each delayed by 6.2 seconds. Both must finish before fsync succeeds, with the
+original block service still online. The next transaction's data flush is held
+until the driver's timeout. The test checks that recovery preserves
+the last committed bytes, accepts a subsequent durable append, and passes
+offline `mfsctl fsck`. Inspect `target/flush-recovery.log` for the expected
+single flush timeout. The ordinary recovery gates fail on any block timeout.
+
+Run `make test-soak` for repeated atomic file writes with fsync, native
+execution and network restarts. Set `MICROSYSTEM_SOAK_ROUNDS` to 3–240
+(default 12) and `MICROSYSTEM_SOAK_PERIOD` to 0–60 seconds (default 0).
+The desktop, network and SSH gates accept `MICROSYSTEM_DESKTOP_ROUNDS`
+(1–20), `MICROSYSTEM_HOTPLUG_ROUNDS` (1–128) and
+`MICROSYSTEM_IDENTITY_ROUNDS` (1–2048), respectively.
+
+The `make test-recovery` gate uses an isolated disk copy and covers
 native install/update/corruption rejection/rollback, 16 process slots, physical
 memory exhaustion with zero partial commit, reclamation and reuse, asynchronous
 Terminal cancellation, client reconnection, database hold/resume, network restart,
@@ -135,25 +167,45 @@ make fsck
 make run                 # serial shell; SSH host port defaults to 2222
 make gui                 # GUI profile, VNC/QMP as printed by xtask
 make ssh                 # SSH acceptance client
-ARCH=aarch64 make test   # validation in progress
-ARCH=riscv64 make test   # validation in progress
+ARCH=aarch64 make test
+ARCH=riscv64 make test
 ARCH=x86_64 make build
 ARCH=x86_64 make run      # serial shell; QEMU Q35 profile
-ARCH=x86_64 make test     # validation in progress; not run
+ARCH=x86_64 make test
 ```
 
-`make test` is the unified gate. It builds the image, runs host tests and then
-the normal, power-cut, fault-injection/recovery, MFS1 crash campaign, GUI, SSH,
-and Mica stages. The test harness uses the repository's OrbStack image and QEMU
-configuration; a host KVM accelerator is not required.
+`make test` builds the selected profile and runs `cargo test --locked --workspace`
+inside OrbStack. The guest checks use one temporary disk copied after the build.
+Smoke and power-cut tests share it across boots. Fault injection, GUI, SSH and
+Mica use additional copies for their own writes. The runner checks the shared
+test disk with `mfsctl fsck` and removes it on success or a reported test failure.
+Build still installs bundled files on the selected disk. To use a separate image
+even for that step, set `MICROSYSTEM_DISK_PATH=target/qa.img` before invoking make.
+A forced stop of the container can leave a `target/test-*.img` behind.
 
-## Target matrix and current validation
+On RISC-V the suite first builds a separate `late-join-test` kernel under
+`target/late-join`. It exercises a delayed CPU 0 startup while init is
+preempted. Check `target/late-join-test.log` for the saved stack pointer,
+13 online services, `uptime` and shutdown. Normal kernels omit this delay.
 
-| Target | Current status | Evidence boundary |
-| --- | --- | --- |
-| AArch64 + QEMU `virt-7.2` | Build and serial run reach shutdown | `make test` built-in host suites `81/81`; separate shell parser `6/6`; `87/87` combined recorded checks. |
-| RV64GC + QEMU `virt` | Serial run reaches shutdown | OpenSBI M-mode → S-mode, Sv39, two harts, PLIC/SBI, PCI VirtIO and RISC-V IOMMU gates are verified below. |
-| x86_64 + QEMU Q35 | Focused QEMU acceptance passed | `x86_64-unknown-none`, GRUB Multiboot2 ISO, two vCPUs, local APIC/IOAPIC, Intel VT-d, VirtIO-blk INTx, block/MFS I/O, resident services, and shell shutdown. The full `make ARCH=x86_64 test` matrix is not run. |
+Smoke resolves `localhost` through the QEMU user-mode DNS forwarder. Provide a
+resolver in the test container, including when running offline. Run the
+scripts serially to avoid collisions on their ports and logs.
+
+The Mica TLS gate uses a private kernel, disk and boot directory under
+`target/mica-fixture.*`. Its test CA and the corresponding expected hash stay
+inside that directory. It temporarily switches the container resolver to its
+local DNS fixture and restores the previous configuration on exit. Normal
+x86_64 launches reuse the built ISO while it is at least as recent as the
+kernel. A missing or outdated ISO is regenerated by xtask.
+
+## Target profiles
+
+| Target | Boot and devices |
+| --- | --- |
+| AArch64 | QEMU `virt-7.2`, GICv3, generic timer, SMMUv3 |
+| RV64GC | QEMU `virt`, OpenSBI M-mode → S-mode, Sv39, two harts, PLIC/SBI, RISC-V IOMMU |
+| x86_64 | Q35, GRUB Multiboot2, local APIC/IOAPIC, Intel VT-d, VirtIO |
 
 The Makefile and `xtask` select the target and QEMU profile from `ARCH`. For
 RISC-V, that profile includes the default OpenSBI firmware and `iommu-sys=on`;
@@ -174,9 +226,7 @@ The RISC-V serial run records `[system] shutdown` and the IOMMU fault gate:
 
 The same run verifies DMA map/unmap, RNG first-fill, MFS recovery with clean
 `fsck`, the complete serial-shell filesystem command matrix, the Mica 8 KiB
-argument/input path, and network/DNS. The exact `make ARCH=aarch64 test` and
-`make ARCH=riscv64 test` full matrices are still `validation in progress` and
-must not be recorded as PASS.
+argument/input path, and network/DNS.
 
 The corresponding low-level command shape is:
 
@@ -225,10 +275,14 @@ two VirtIO-blk INTx completions:
 ```
 
 The same run mounted and recovered MFS1, reached `micro> help`, accepted
-`micro> shutdown`, and exited through the guest success shutdown code. The
-full `make ARCH=x86_64 test` matrix has not been run and is not a PASS result.
+`micro> shutdown`, and exited through the guest success shutdown code.
+The graphical Q35 profile disables the firmware VGA console so VNC and QMP
+select the 1024×768 VirtIO framebuffer.
 
-## Final gate
+## Historical acceptance logs
+
+The markers below are examples from earlier builds. Current test coverage and
+results are recorded [separately](desktop-performance.md).
 
 | Evidence | Result |
 | --- | --- |
@@ -238,12 +292,6 @@ full `make ARCH=x86_64 test` matrix has not been run and is not a PASS result.
 | RISC-V IOMMU fault probe | `blocked=true sentinel=true event=0xf stream-id=0x10 completion-error=false` |
 | x86_64 `make build` | passed |
 | x86_64 focused QEMU acceptance | passed; resident, VT-d, INTx, block/MFS, shell `help`/`shutdown`; guest exit `33` |
-| `make test` built-in host suites | `81/81` (`22+9+6+9+11+24`) |
-| Separate shell-parser run | `6/6` |
-| Combined recorded host checks | `87/87` |
-| `make ARCH=aarch64 test` | `validation in progress` |
-| `make ARCH=riscv64 test` | `validation in progress` |
-| `make ARCH=x86_64 test` | `validation in progress` (not run) |
 
 The retained AArch64 normal, power-cut, fault-cut plus GC, GUI, SSH, and Mica
 stages passed. Its final `make fsck` also exited zero:
@@ -360,10 +408,10 @@ The P0 MFS checks require a failed `fsync` to leave the dirty mutation list in
 its original order for retry. `WriteAtomic` uses one `replace_file` transaction
 (`Remove(target)` + `Rename(temp,target)`) and a durable final fsync; all four
 fault points remounted as old+temp or new+no-temp before retrying to new+no-temp.
-Directory descendant renames are rejected without dirty mutation. P1 GUI
-partial Present is bounded across user-rt, kernel, GPU and windowd, carries
-pointer damage, and caps pending events at 16; the marker is
-`rect=1024x720+0,48`. VirtIO-net reports `rx-buffers=2`; the renderer marker is
+Directory descendant renames are rejected without dirty mutation. The GUI
+gate checks that the first partial Present is positive, inside the screen and
+smaller than a full frame. Its geometry varies with the first dirty region.
+Input batches are bounded at 16. VirtIO-net reports `rx-buffers=2`. The renderer marker is
 `damage-merge=true local-window-damage=true command-cull=true glyph-cache=2way
 input-batch=16`.
 
@@ -518,27 +566,24 @@ TLS 1.3, hostname/time/chain validation, RSA-PSS and P-384 ECDSA
 CertificateVerify, and the
 fixed Mozilla MCAB bundle described in [mica.md](mica.md).
 
-The dynamic GUI Counter stage additionally covers `mica --gui --timeout 86400s`, the
-`gui.window` permission intersection, isolated registration, atomic Present,
-button/ASCII/Unicode input, resize/maximize/restore/minimize, taskbar, close,
-endpoint reclaim and slot reuse. Unicode accumulators `4/78/1250/20013` were
-delivered/rendered. The authoritative unified Terminal-run 1024×768 CRCs include
-desktop `b1998cf3`, Terminal-help `b3c61c67`, browser pre/link/cross
-`2286d988/5dab179e/f60453d9`, editor pre/apply/saved/reload
-`3eeb31ac/da105c73/18f38838/7e895e1d`, and stable client `9014e4dd`.
-Geometry checks
-reported active-title runs max `962`, resize/restore `418`, minimized `0`,
-and taskbar `121`; the active title color is `#1e3b63`. Endpoint 1
-registered/presented/reclaimed twice and was reused; endpoint 0 was reclaimed.
-The second and third sessions ran via persistent serial while the first
-remained on SSH, proving GUI-session concurrency rather than SSH concurrency.
-Final acceptance logs are `target/unified-mfs1-resilience-final.log` and
-`target/unified-mfs1-resilience-fsck.log` (GUI/QMP details are in
-`target/gui-qemu.qmp.jsonl`); browser-specific fixture evidence remains in the
-browser and network logs named above.
-The public Reader capture [`target/browser-internet-reader-imagebound-final.png`](../target/browser-internet-reader-imagebound-final.png)
+The dynamic GUI stage keeps the first Counter on SSH while a second Counter
+runs through serial. The test reuses the second endpoint and compares the
+original client's decoded pixels before and after closing each other client.
+The active title is sampled in its new position, including maximization,
+resizing, minimization and restoration from the top strip. Whole-frame hashes
+vary with the clock and live samples.
+
+For Reader, the two local pages must each load once, the rejected link must
+update the status without a third request and the process must exit cleanly.
+Editor must save with atomic replacement and fsync and reload the saved file.
+The test also launches Editor from the Dock, checks focus and restores and
+reopens it. Inspect `target/gui-qemu.qmp.jsonl` for the per-run crop checksums,
+actual damage rectangle and window geometry. See [GUI validation](gui.md#acceptance-evidence).
+
+The historical Reader capture `target/browser-internet-reader-imagebound-final.png`
 shows `https://example.com/` returning `HTTP 200 — https://example.com` and
-rendering `# Example Domain`.
+rendering `# Example Domain`. The [current screenshot](assets/microsystem-reader.png)
+uses a local Chinese guide with a same-origin link.
 The timeout parser accepts `1ms` through `24h`; non-GUI Mica is hard-capped at
 60 seconds, while the final GUI Editor invocation used `--timeout 86400s`.
 
@@ -565,11 +610,16 @@ and rendering scope use [gui.md](gui.md); for MFS1 recovery and GC history use
 
 ## Accounts and network maturity gates
 
-Run `make test-identity` for user/role/private-file/key revocation, SSH host-key
-rotation, service recovery and cold-boot persistence; `make test-network` for
-DHCP, two routes, IPv6 TCP/UDP/DNS, saved configuration, link failover and three
-PCIe insertion/removal cycles. These gates currently use the AArch64 QMP profile.
-They overwrite only `target/service-recovery.img`, an isolated source-disk copy.
+Run `make test-identity` for account roles, private files, live key revocation,
+host-key rotation, service recovery and cold-boot persistence. The test opens
+a new shell as soon as the replacement SSHD is online and runs a command on the
+same connection after the registry's next restart check. Run `make test-network`
+for DHCP, two routes, IPv6 TCP/UDP/DNS, saved configuration, link failover and
+three PCIe insertion/removal cycles. Both gates use the selected QMP profile
+(`ARCH=aarch64`, `ARCH=riscv64` or `ARCH=x86_64`). The Q35 network
+gate uses [single-threaded TCG](network.md#guest-network) for
+hotplug and still exposes two vCPUs. These tests operate on a copy
+of the source disk, by default `target/service-recovery.img`.
 Run them sequentially because they share their serial/QMP artifacts.
 
 Accounts are fail-closed when `/.system/accounts` is corrupt. The physical serial

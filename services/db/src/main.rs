@@ -179,12 +179,17 @@ fn load_database() -> Result<Database, Status> {
 }
 
 fn persist_snapshot(snapshot: &[u8]) -> Result<(), Status> {
-    fs_request(filesystem::Operation::Write, DATABASE_TEMP_PATH, &[], 0)?;
     let chunk_bytes = SHARED_BYTES.saturating_sub(DATABASE_TEMP_PATH.len());
     if chunk_bytes == 0 {
         return Err(Status::Invalid);
     }
-    let mut offset = 0usize;
+    let mut offset = chunk_bytes.min(snapshot.len());
+    fs_request(
+        filesystem::Operation::Write,
+        DATABASE_TEMP_PATH,
+        &snapshot[..offset],
+        0,
+    )?;
     while offset < snapshot.len() {
         let end = (offset + chunk_bytes).min(snapshot.len());
         fs_request(

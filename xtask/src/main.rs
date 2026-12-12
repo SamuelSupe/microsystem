@@ -665,6 +665,10 @@ fn qemu_command(arch: Architecture, gui: bool) -> Command {
             command.args([
                 "-machine",
                 "q35,kernel-irqchip=split",
+                // The guest services native PCIe slot events. Q35 otherwise
+                // routes bridge hotplug to an ACPI control method.
+                "-global",
+                "ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off",
                 "-cpu",
                 "qemu64,+x2apic",
                 "-accel",
@@ -679,7 +683,11 @@ fn qemu_command(arch: Architecture, gui: bool) -> Command {
                 "isa-debug-exit,iobase=0xf4,iosize=0x04",
             ]);
             if gui {
+                // Q35 otherwise puts the firmware's 720x400 VGA console
+                // ahead of the VirtIO scanout used by windowd and VNC.
                 command.args([
+                    "-vga",
+                    "none",
                     "-display",
                     "none",
                     "-vnc",
@@ -721,8 +729,18 @@ fn create_x86_boot_iso(arch: Architecture) -> Result<(), String> {
 
 fn add_boot_image(command: &mut Command, arch: Architecture, kernel: &str) -> Result<(), String> {
     if matches!(arch, Architecture::X86_64) {
-        create_x86_boot_iso(arch)?;
-        command.args(["-boot", "d", "-cdrom", "build/microsystem-x86_64.iso"]);
+        let iso = "build/microsystem-x86_64.iso";
+        let built = fs::metadata(kernel)
+            .and_then(|file| file.modified())
+            .map_err(|error| error.to_string())?;
+        // A normal build already made the ISO. Repacking it on every reboot
+        // changes its bytes even when the kernel is identical.
+        if !fs::metadata(iso)
+            .is_ok_and(|file| file.len() > 0 && file.modified().is_ok_and(|time| time >= built))
+        {
+            create_x86_boot_iso(arch)?;
+        }
+        command.args(["-boot", "d", "-cdrom", iso]);
     } else {
         command.args(["-kernel", kernel]);
     }
@@ -766,7 +784,7 @@ fn run_qemu(arch: Architecture) -> Result<(), String> {
             "-device",
         ])
         .arg(rng_device);
-    run(&mut command)
+    run_guest(arch, &mut command)
 }
 
 fn run_qemu_gui(arch: Architecture) -> Result<(), String> {
@@ -825,7 +843,22 @@ fn run_qemu_gui(arch: Architecture) -> Result<(), String> {
             "-device",
         ])
         .arg(rng_device);
-    run(&mut command)
+    run_guest(arch, &mut command)
+}
+
+fn run_guest(arch: Architecture, command: &mut Command) -> Result<(), String> {
+    if !matches!(arch, Architecture::X86_64) {
+        return run(command);
+    }
+    // isa-debug-exit reports (value << 1) | 1. The kernel writes 0x10
+    // for a clean shutdown and 0x11 on a failure.
+    eprintln!("+ {command:?}");
+    let status = command.status().map_err(|error| error.to_string())?;
+    if status.code() == Some(33) || status.success() {
+        Ok(())
+    } else {
+        Err(format!("x86_64 guest exited with {status}"))
+    }
 }
 
 fn network_backend() -> String {
@@ -838,55 +871,52 @@ fn network_backend() -> String {
 }
 
 fn test() -> Result<(), String> {
-    Architecture::from_env()?;
-    run(Command::new("cargo").args([
-        "test",
-        "-p",
-        "microsystem-abi",
-        "-p",
-        "mfs1",
-        "-p",
-        "microsystem-kernel",
-        "-p",
-        "microsystem-gui",
-        "-p",
-        "microsystem-mica",
-        "-p",
-        "microsystem-shell",
-        "-p",
-        "microsystem-fs",
-        "-p",
-        "microsystem-init",
-        "-p",
-        "microsystem-netd",
-        "-p",
-        "microsystem-identity",
-    ]))?;
-    let smoke = Path::new("scripts/smoke-qemu.sh");
-    if smoke.exists() {
-        run(&mut Command::new(smoke))?;
+    let arch = Architecture::from_env()?;
+    run(Command::new("cargo").args(["test", "--locked", "--workspace"]))?;
+    // Smoke and power-cut checks write user-visible paths. Share their scratch
+    // image across reboots, never the disk used by a normal run.
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| error.to_string())?
+        .as_nanos();
+    let image = PathBuf::from(format!("target/test-{}-{stamp}.img", std::process::id()));
+    let mut source = fs::File::open(disk_path()).map_err(|error| error.to_string())?;
+    let mut copy = fs::File::create_new(&image).map_err(|error| error.to_string())?;
+    let copied = std::io::copy(&mut source, &mut copy).map_err(|error| error.to_string());
+    drop(copy);
+    let result = copied.and_then(|_| test_guest(arch, &image));
+    let cleanup = fs::remove_file(&image).map_err(|error| error.to_string());
+    result.and(cleanup)
+}
+
+fn test_guest(arch: Architecture, image: &Path) -> Result<(), String> {
+    if matches!(arch, Architecture::Riscv64) {
+        // Keep the forced scheduling window out of the regular boot image.
+        let target = Path::new("target/late-join");
+        run(Command::new("cargo")
+            .args([
+                "build", "--locked", "--release", "--target", arch.target(), "-p",
+                "microsystem-kernel", "--features", "late-join-test", "--target-dir",
+            ])
+            .arg(target))?;
+        run(Command::new("python3")
+            .arg("scripts/service-recovery-qemu.py")
+            .env("MICROSYSTEM_DISK_PATH", image)
+            .env("MICROSYSTEM_RECOVERY_ARTIFACT", "late-join-test")
+            .env(
+                "MICROSYSTEM_LATE_JOIN_KERNEL",
+                target.join(arch.target()).join("release/microsystem-kernel"),
+            ))?;
     }
-    let powercut = Path::new("scripts/powercut-qemu.sh");
-    if powercut.exists() {
-        run(&mut Command::new(powercut))?;
+    for stage in ["smoke", "powercut", "fault-injection", "gui", "ssh", "mica"] {
+        let mut command = Command::new(format!("scripts/{stage}-qemu.sh"));
+        command.env("MICROSYSTEM_DISK_PATH", image);
+        if stage == "mica" {
+            command.env("MICROSYSTEM_MICA_TLS_FIXTURE", "1");
+        }
+        run(&mut command)?;
     }
-    let fault_injection = Path::new("scripts/fault-injection-qemu.sh");
-    if fault_injection.exists() {
-        run(&mut Command::new(fault_injection))?;
-    }
-    let gui = Path::new("scripts/gui-qemu.sh");
-    if gui.exists() {
-        run(&mut Command::new(gui))?;
-    }
-    let ssh = Path::new("scripts/ssh-qemu.sh");
-    if ssh.exists() {
-        run(&mut Command::new(ssh))?;
-    }
-    let mica = Path::new("scripts/mica-qemu.sh");
-    if mica.exists() {
-        run(Command::new(mica).env("MICROSYSTEM_MICA_TLS_FIXTURE", "1"))?;
-    }
-    Ok(())
+    run(Command::new("target/release/mfsctl").arg("fsck").arg(image))
 }
 
 fn fsck() -> Result<(), String> {

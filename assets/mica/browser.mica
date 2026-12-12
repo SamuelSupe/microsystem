@@ -276,14 +276,6 @@ local resolve_reference = function(base, reference, allow_cross_origin)
     return target_parts.url, nil
 end
 
-local resolve_url = function(base, reference)
-    return resolve_reference(base, reference, false)
-end
-
-local resolve_redirect_url = function(base, reference)
-    return resolve_reference(base, reference, true)
-end
-
 local render_page = function(lines, links, page, list_widget, page_widget)
     local items = {}
     local visible_links = {}
@@ -396,7 +388,7 @@ local make_controller = function()
     elseif action == "select" then
         local reference = visible_links[value]
         if not reference or reference == "" then return end
-        local resolved, resolve_error = resolve_url(current_url, reference)
+        local resolved, resolve_error = resolve_reference(current_url, reference, false)
         if not resolved then
             status:set_text(resolve_error)
             app:invalidate()
@@ -441,7 +433,7 @@ local make_controller = function()
             redirect_error = "too many redirects"
             response = nil
         else
-            local target, resolve_error = resolve_redirect_url(parsed.url, response.location)
+            local target, resolve_error = resolve_reference(parsed.url, response.location, true)
             if not target then
                 redirect_error = resolve_error
                 response = nil

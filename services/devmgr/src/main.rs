@@ -23,6 +23,7 @@ const PCI_STATUS_CAPABILITIES: u16 = 1 << 4;
 const PCI_CAP_VENDOR: u8 = 0x09;
 const FEATURE_FLUSH: u32 = 1 << 9;
 const FEATURES_HIGH_REQUIRED: u32 = 0b11;
+const PCI_COMMAND_INTX_DISABLE: u16 = 1 << 10;
 const STATUS_FEATURES_OK: u8 = 1 << 3;
 static GUI_PRESENT: AtomicBool = AtomicBool::new(false);
 static REUSE_TRANSPORT: AtomicBool = AtomicBool::new(false);
@@ -49,6 +50,13 @@ pub extern "C" fn _start(
             &mut request,
             first.then_some((mmio_base, mmio_bytes, ecam_scan)),
         ) as i64 as u64;
+        // Init retains the originals. Each restart sends a fresh set of
+        // grants, so the broker must drop its temporary copies on both paths.
+        for cap in request.caps {
+            if cap != CapHandle::INVALID {
+                let _ = microsystem_user_rt::cap_delete(cap);
+            }
+        }
         reply.words[0] = GUI_PRESENT.load(Ordering::Acquire) as u64;
         if first && reply.words[5] as i64 == Status::Ok as i64 {
             let _ = microsystem_user_rt::debug_write(
@@ -153,7 +161,14 @@ fn discover_and_configure(mmio_base: u64, mmio_bytes: u64, ecam_scan: u64) -> Re
             continue;
         }
         configure_bars(config, &mut next, window_end)?;
-        let command = read16(config + 4) | PCI_COMMAND_MEMORY_BUS_MASTER;
+        let mut command = read16(config + 4) | PCI_COMMAND_MEMORY_BUS_MASTER;
+        // Only the block driver consumes INTx. A polled device sharing its
+        // level-triggered line can otherwise keep the IRQ asserted forever.
+        if id == VIRTIO_BLOCK_ID {
+            command &= !PCI_COMMAND_INTX_DISABLE;
+        } else {
+            command |= PCI_COMMAND_INTX_DISABLE;
+        }
         write16(config + 4, command);
         if matches!(id, VIRTIO_GPU_ID | VIRTIO_INPUT_ID) {
             gui_devices = gui_devices.saturating_add(1);
@@ -293,7 +308,8 @@ fn configure_pci_function() -> Result<(), ()> {
     if kinds != 0b1111 {
         return Err(());
     }
-    let command = read16(PCI_CONFIG_PAGE + 4) | PCI_COMMAND_MEMORY_BUS_MASTER;
+    let command =
+        (read16(PCI_CONFIG_PAGE + 4) | PCI_COMMAND_MEMORY_BUS_MASTER) & !PCI_COMMAND_INTX_DISABLE;
     write16(PCI_CONFIG_PAGE + 4, command);
     if read16(PCI_CONFIG_PAGE + 4) & PCI_COMMAND_MEMORY_BUS_MASTER == PCI_COMMAND_MEMORY_BUS_MASTER
     {

@@ -11,6 +11,8 @@ RUN echo 'deb http://deb.debian.org/debian bookworm-backports main' \
         grub-common \
         ipxe-qemu \
         make \
+        nbdkit \
+        nbdkit-plugin-python \
         qemu-efi-aarch64 \
         opensbi \
         xorriso \

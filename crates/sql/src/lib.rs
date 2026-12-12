@@ -6,6 +6,7 @@ use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
+use microsystem_crc32c::crc32c;
 
 pub const MAX_SQL_BYTES: usize = 4096;
 pub const MAX_SNAPSHOT_BYTES: usize = 256 * 1024;
@@ -63,7 +64,6 @@ impl fmt::Display for Error {
         f.write_str(text)
     }
 }
-
 #[cfg(feature = "std")]
 impl std::error::Error for Error {}
 
@@ -93,7 +93,6 @@ impl Value {
         }
     }
 }
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Column {
     pub name: String,
@@ -159,14 +158,13 @@ impl Database {
         }
         output.clear();
         output.resize(SNAPSHOT_HEADER_BYTES, 0);
-        let mut payload = Vec::new();
-        put_u16(&mut payload, self.tables.len())?;
+        put_u16(output, self.tables.len())?;
         for table in &self.tables {
-            put_string(&mut payload, &table.name)?;
-            put_u16(&mut payload, table.columns.len())?;
+            put_string(output, &table.name)?;
+            put_u16(output, table.columns.len())?;
             for column in &table.columns {
-                put_string(&mut payload, &column.name)?;
-                payload.push(column.ty as u8);
+                put_string(output, &column.name)?;
+                output.push(column.ty as u8);
                 let mut flags = 0;
                 if column.primary_key {
                     flags |= 1;
@@ -174,28 +172,30 @@ impl Database {
                 if column.not_null {
                     flags |= 2;
                 }
-                payload.push(flags);
-                put_u16(&mut payload, 0)?;
+                output.push(flags);
+                put_u16(output, 0)?;
             }
-            put_u32(&mut payload, table.rows.len())?;
+            put_u32(output, table.rows.len())?;
             for row in &table.rows {
                 if row.len() != table.columns.len() {
                     return Err(Error::Corrupt);
                 }
                 for value in row {
-                    encode_value(&mut payload, value)?;
+                    encode_value(output, value)?;
+                }
+                if output.len() > MAX_SNAPSHOT_BYTES {
+                    return Err(Error::NoSpace);
                 }
             }
         }
-        if payload.len() > MAX_SNAPSHOT_BYTES - SNAPSHOT_HEADER_BYTES {
+        if output.len() > MAX_SNAPSHOT_BYTES {
             return Err(Error::NoSpace);
         }
-        output[..8].copy_from_slice(SNAPSHOT_MAGIC);
-        output[8..10].copy_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
-        output[10..12].copy_from_slice(&0u16.to_le_bytes());
-        output[12..16].copy_from_slice(&(payload.len() as u32).to_le_bytes());
-        output[16..20].copy_from_slice(&crc32c(&payload).to_le_bytes());
-        output.extend_from_slice(&payload);
+        let (header, payload) = output.split_at_mut(SNAPSHOT_HEADER_BYTES);
+        header[..8].copy_from_slice(SNAPSHOT_MAGIC);
+        header[8..10].copy_from_slice(&SNAPSHOT_VERSION.to_le_bytes());
+        header[12..16].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+        header[16..20].copy_from_slice(&crc32c(payload).to_le_bytes());
         Ok(())
     }
 
@@ -1187,19 +1187,4 @@ impl<'a> Cursor<'a> {
     fn at_end(&self) -> bool {
         self.offset == self.input.len()
     }
-}
-
-fn crc32c(bytes: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for &byte in bytes {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 {
-                (crc >> 1) ^ 0x82f6_3b78
-            } else {
-                crc >> 1
-            };
-        }
-    }
-    !crc
 }

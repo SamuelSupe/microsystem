@@ -11,6 +11,10 @@ static TIMER_TICKS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static DEVICE_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 static DEVICE_ISR: AtomicUsize = AtomicUsize::new(0);
 static TSC_HZ: AtomicU64 = AtomicU64::new(1_000_000_000);
+// The Q35 TCG APIC counts virtual nanoseconds before the divider, independently
+// of the timestamp counter frequency. Its period includes count zero.
+const APIC_DIVIDE_BY_ONE: u32 = 0b1011;
+const APIC_PERIOD_NS: u32 = 5_000_000;
 static DEVICE_IRQ: AtomicU32 = AtomicU32::new(0);
 
 pub fn init_interrupts(_base: usize, _aux: usize, _boot_cpu: bool) -> Result<u64, ()> {
@@ -20,9 +24,9 @@ pub fn init_interrupts(_base: usize, _aux: usize, _boot_cpu: bool) -> Result<u64
     unsafe {
         mask_legacy_pic();
         write_apic(0xf0, 0x100 | 0xff);
-        write_apic(0x3e0, 0b1011);
+        write_apic(0x3e0, APIC_DIVIDE_BY_ONE);
         write_apic(0x320, TIMER_VECTOR as u32 | (1 << 17));
-        write_apic(0x380, (frequency / 16 / 200).max(1) as u32);
+        write_apic(0x380, APIC_PERIOD_NS - 1);
         core::arch::asm!("sti", options(nomem, nostack, preserves_flags));
     }
     Ok(frequency)

@@ -72,7 +72,7 @@ extern "C" fn kernel_main(dtb_physical: usize) -> ! {
     kprintln!("[mmu] TTBR1 high-half and TTBR0 EL0 mappings active");
 
     let platform = dtb::discover(dtb_physical);
-    uart::set_physical_base(platform.uart_base);
+    uart::initialize(platform.uart_base);
     rtc::initialize(platform.rtc_base);
     service_runtime::grant_console_uart(platform.uart_base as u64);
     kprintln!(
@@ -426,6 +426,9 @@ extern "C" fn rust_lower_sync(
     }
     if let Some(action) = service_runtime::handle_ipc(frame, syscall) {
         return action;
+    }
+    if syscall == 47 {
+        return service_runtime::sleep_until(frame);
     }
     if let Some(action) = service_runtime::handle_notification(frame, syscall) {
         return action;

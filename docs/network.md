@@ -44,6 +44,23 @@ TCP uses the longest matching connected prefix, then the preferred available
 interface. Interfaces with a down link are excluded. Connection handles include
 a generation so a closed or reset handle cannot access a later connection.
 
+The hotplug profile uses a PCIe root port and checks insertion, traffic and
+removal before reusing the slot. Each cycle requires a fresh interface, an
+active link and a successful HTTP transfer. Set `MICROSYSTEM_HOTPLUG_ROUNDS`
+to 1–128 for `make test-network` (default 3). On orderly eject the guest
+resets the VirtIO device, waits for reset completion, clears PCI bus mastering
+and BAR decoding, and reads back the command before switching off the slot.
+On Q35 use the [native slot
+configuration](architecture.md#x86_64-q35multiboot2vt-d-contract) from the
+launcher so the guest receives the slot event.
+
+The x86_64 network test runs two vCPUs on one TCG execution thread. In
+multi-threaded TCG, QEMU 10.0.2 and 10.0.13 intermittently aborted inside
+[`iotlb_to_section`](https://github.com/qemu/qemu/blob/v10.0.2/system/physmem.c#L2478-L2491)
+during repeated PCIe removal. The JSON result records the TCG mode.
+The ordinary x86_64 launch, desktop, recovery, performance and other profile
+tests still use multi-threaded TCG. Parallel Q35 hot removal remains unverified.
+
 ## Persistent configuration
 
 The serial shell and Terminal expose:
@@ -60,7 +77,9 @@ net reset
 
 Use `-` for an omitted gateway or DNS server, and `auto`/`off` for the IPv6
 address field. Configurations are keyed by MAC and fsynced to
-`/.system/network.conf` before applying them. Invalid addresses, duplicate MACs,
+`/.system/network.conf` before applying them. Both terminals allow up to
+55 seconds for the configuration call, covering separate write and fsync
+requests plus IPC overhead. Invalid addresses, duplicate MACs,
 multicast/unspecified DNS servers and IPv4 gateways outside the configured
 subnet are rejected. A corrupt saved configuration falls back to DHCP/SLAAC
 with a diagnostic. Configuration changes, link transitions, hardware epochs

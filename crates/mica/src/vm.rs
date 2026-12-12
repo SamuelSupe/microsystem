@@ -14,6 +14,18 @@ pub trait Host {
 
     fn call(&mut self, name: &str, arguments: &[Value]) -> Result<Vec<Value>, ErrorValue>;
 
+    /// The deadline uses the same monotonic clock as `now_ns`. Blocking hosts
+    /// can bound a wait to the remaining VM budget. The VM checks for timeout
+    /// and interruption again before executing the next instruction.
+    fn call_with_deadline(
+        &mut self,
+        name: &str,
+        arguments: &[Value],
+        _deadline_ns: u64,
+    ) -> Result<Vec<Value>, ErrorValue> {
+        self.call(name, arguments)
+    }
+
     fn now_ns(&mut self) -> u64;
 
     fn yield_now(&mut self) {}
@@ -33,6 +45,14 @@ impl<H: Host + ?Sized> Host for &mut H {
     }
     fn call(&mut self, name: &str, arguments: &[Value]) -> Result<Vec<Value>, ErrorValue> {
         (**self).call(name, arguments)
+    }
+    fn call_with_deadline(
+        &mut self,
+        name: &str,
+        arguments: &[Value],
+        deadline_ns: u64,
+    ) -> Result<Vec<Value>, ErrorValue> {
+        (**self).call_with_deadline(name, arguments, deadline_ns)
     }
     fn now_ns(&mut self) -> u64 {
         (**self).now_ns()
@@ -113,7 +133,7 @@ pub struct Vm<'a, H> {
     closures: Vec<Option<Closure>>,
     instructions: u64,
     start_ns: u64,
-    heap_bytes: usize,
+    heap_upper_bound: usize,
 }
 
 impl<'a, H: Host> Vm<'a, H> {
@@ -136,7 +156,7 @@ impl<'a, H: Host> Vm<'a, H> {
             closures: Vec::new(),
             instructions: 0,
             start_ns,
-            heap_bytes: 0,
+            heap_upper_bound: 0,
         }
     }
 
@@ -155,6 +175,7 @@ impl<'a, H: Host> Vm<'a, H> {
 
     pub fn run(mut self) -> Result<VmOutcome, VmError> {
         validate_chunk(self.chunk)?;
+        self.charge_host_roots();
         loop {
             self.check_limits()?;
             let Some(frame) = self.frames.last_mut() else {
@@ -288,6 +309,7 @@ impl<'a, H: Host> Vm<'a, H> {
                     return Err(VmError::InvalidBytecode);
                 }
                 let captured = self.frames.last().unwrap().environment.clone();
+                self.charge_environment(&captured);
                 let handle = self
                     .closures
                     .iter()
@@ -462,6 +484,7 @@ impl<'a, H: Host> Vm<'a, H> {
                 arguments.get(index).cloned().unwrap_or(Value::Nil),
             );
         }
+        self.charge_environment(&environment);
         self.frames.push(Frame {
             function: Some(closure.function),
             closure: Some(handle),
@@ -508,7 +531,12 @@ impl<'a, H: Host> Vm<'a, H> {
                     .as_deref()
                     .unwrap_or("error"),
             )),
-            _ => self.host.call(name, arguments).map_err(VmError::Runtime),
+            _ => {
+                let deadline = self.start_ns.saturating_add(self.limits.timeout_ns);
+                let result = self.host.call_with_deadline(name, arguments, deadline);
+                self.charge_host_roots();
+                result.map_err(VmError::Runtime)
+            }
         }
     }
 
@@ -534,10 +562,12 @@ impl<'a, H: Host> Vm<'a, H> {
         ) {
             return Ok(Value::Native(text.clone()));
         }
-        self.host
+        let value = self
+            .host
             .resolve(text)
-            .or(Some(Value::Native(text.clone())))
-            .ok_or_else(|| runtime("name", "undefined variable"))
+            .unwrap_or_else(|| Value::Native(text.clone()));
+        self.charge_host_roots();
+        Ok(value)
     }
 
     fn define(&mut self, name: u16, value: Value) {
@@ -578,11 +608,11 @@ impl<'a, H: Host> Vm<'a, H> {
         if self.stack.len() >= self.limits.stack {
             return Err(VmError::StackOverflow);
         }
+        // Moving values between the stack and an environment cannot increase
+        // live bytes. Charge copies immediately and reclaim overestimates only
+        // between complete instructions, when every return value is rooted.
+        self.heap_upper_bound = self.heap_upper_bound.saturating_add(value_heap(&value));
         self.stack.push(value);
-        if let Err(error) = self.collect_garbage() {
-            self.stack.pop();
-            return Err(error);
-        }
         Ok(())
     }
     fn pop(&mut self) -> Result<Value, VmError> {
@@ -611,6 +641,23 @@ impl<'a, H: Host> Vm<'a, H> {
         let ordering = compare_order(&left, &right)?;
         self.push(Value::Bool(comparison(ordering)))
     }
+    fn charge_environment(&mut self, entries: &[(u16, Value)]) {
+        // Also bound transient capture storage when a loop creates closures
+        // over scalar-only locals, which have no string or table payload.
+        self.heap_upper_bound = self
+            .heap_upper_bound
+            .saturating_add(core::mem::size_of_val(entries));
+        for (_, value) in entries {
+            self.heap_upper_bound = self.heap_upper_bound.saturating_add(value_heap(value));
+        }
+    }
+
+    fn charge_host_roots(&mut self) {
+        for value in self.host.gc_roots() {
+            self.heap_upper_bound = self.heap_upper_bound.saturating_add(value_heap(&value));
+        }
+    }
+
     fn check_limits(&mut self) -> Result<(), VmError> {
         if self.instructions >= self.limits.instructions {
             return Err(VmError::InstructionLimit);
@@ -621,8 +668,11 @@ impl<'a, H: Host> Vm<'a, H> {
         if self.host.interrupted() {
             return Err(VmError::Interrupted);
         }
-        if self.instructions != 0 && self.instructions % YIELD_INTERVAL == 0 {
+        let should_yield = self.instructions != 0 && self.instructions % YIELD_INTERVAL == 0;
+        if should_yield || self.heap_upper_bound > self.limits.heap_bytes {
             self.collect_garbage()?;
+        }
+        if should_yield {
             self.host.yield_now();
         }
         Ok(())
@@ -635,6 +685,9 @@ impl<'a, H: Host> Vm<'a, H> {
             mark_closures(value, &self.closures, &mut marked);
         }
         for frame in &self.frames {
+            if let Some(handle) = frame.closure {
+                mark_closures(&Value::Function(handle), &self.closures, &mut marked);
+            }
             for (_, value) in &frame.environment {
                 mark_closures(value, &self.closures, &mut marked);
             }
@@ -667,8 +720,8 @@ impl<'a, H: Host> Vm<'a, H> {
                     .sum::<usize>()
             })
             .sum::<usize>();
-        self.heap_bytes = roots.saturating_add(closures);
-        if self.heap_bytes > self.limits.heap_bytes {
+        self.heap_upper_bound = roots.saturating_add(closures);
+        if self.heap_upper_bound > self.limits.heap_bytes {
             Err(VmError::HeapLimit)
         } else {
             Ok(())

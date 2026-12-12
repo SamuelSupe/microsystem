@@ -69,8 +69,8 @@ impl Registry {
             if let Ok(mut snapshot) = snapshot() {
                 snapshot.revoke_peer(11);
                 publish(&snapshot);
+                self.ssh_start = info.starts;
             }
-            self.ssh_start = info.starts;
         }
     }
     pub fn request(&mut self, request: &Message, reply: &mut Message) -> Status {
@@ -120,7 +120,12 @@ impl Registry {
             _ => Status::Invalid,
         }
     }
-    fn authorize(&self, peer: u32, request: &Message, reply: &mut Message) -> Result<(), Status> {
+    fn authorize(
+        &mut self,
+        peer: u32,
+        request: &Message,
+        reply: &mut Message,
+    ) -> Result<(), Status> {
         if peer != 11 {
             return Err(Status::AccessDenied);
         }
@@ -156,6 +161,8 @@ impl Registry {
             audit(0, "ssh-rejected", name)?;
             return Err(Status::AccessDenied);
         };
+        let mut info = service::InfoV1::EMPTY;
+        microsystem_user_rt::service_status(peer as u64, &mut info)?;
         let now = microsystem_user_rt::clock_now()?;
         // SSH public-key probing and signature authentication may ask twice.
         // The service handles one transport at a time, so only its newest cookie
@@ -172,6 +179,9 @@ impl Registry {
             now,
         )?;
         publish(&state);
+        // Authentication can precede the first poll after startup or restart.
+        // This issuance already retired the previous instance's credentials.
+        self.ssh_start = info.starts;
         reply.words[0] = cookie;
         reply.words[1] = user.uid as u64;
         Ok(())

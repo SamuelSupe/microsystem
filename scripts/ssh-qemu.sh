@@ -146,6 +146,27 @@ printf '%s\n' virtio_queue_notify virtqueue_pop virtqueue_fill virtqueue_flush >
 
 fixture_dir="$repo_root/target/ssh-mica-fixture"
 mkdir -p "$fixture_dir"
+test_image="$(mktemp "$repo_root/target/ssh-mica.XXXXXX")"
+qemu_pid=""
+wrong_key=""
+cleanup() {
+  status=$?
+  if [[ -n "$qemu_pid" ]] && kill -0 "$qemu_pid" 2>/dev/null; then
+    kill -TERM "$qemu_pid" 2>/dev/null || true
+    sleep 1
+    kill -KILL "$qemu_pid" 2>/dev/null || true
+    wait "$qemu_pid" 2>/dev/null || true
+  fi
+  if [[ -n "$wrong_key" ]]; then
+    rm -f "$wrong_key" "$wrong_key.pub"
+  fi
+  rm -f "$test_image"
+  exit "$status"
+}
+trap cleanup EXIT INT TERM
+
+cp "$image_path" "$test_image"
+image_path="$test_image"
 printf '%s' 'ssh-mica-ok' >"$fixture_dir/payload.txt"
 cat >"$fixture_dir/allowed.mica" <<'MICA'
 --!mica 1
@@ -173,28 +194,10 @@ if ! "$mfsctl" put "$image_path" "$fixture_dir/allowed.mica" /data/ssh-mica.mica
   exit 1
 fi
 
-qemu_pid=""
-wrong_key=""
-cleanup() {
-  status=$?
-  if [[ -n "$qemu_pid" ]] && kill -0 "$qemu_pid" 2>/dev/null; then
-    kill -TERM "$qemu_pid" 2>/dev/null || true
-    sleep 1
-    kill -KILL "$qemu_pid" 2>/dev/null || true
-    wait "$qemu_pid" 2>/dev/null || true
-  fi
-  if [[ -n "$wrong_key" ]]; then
-    rm -f "$wrong_key" "$wrong_key.pub"
-  fi
-  exit "$status"
-}
-trap cleanup EXIT INT TERM
-
 setsid "$MICROSYSTEM_QEMU_BINARY" \
   "${MICROSYSTEM_QEMU_PLATFORM_ARGS[@]}" \
   -accel tcg,thread=multi -smp 2 -m 256M -nographic \
   "${MICROSYSTEM_QEMU_BOOT_ARGS[@]}" \
-  -kernel "target/$MICROSYSTEM_TARGET/release/microsystem-kernel" \
   -drive "if=none,file=$image_path,format=raw,cache=writeback,id=disk0" \
   -device "virtio-blk-pci,drive=disk0,${MICROSYSTEM_VIRTIO_PCI_OPTIONS}addr=2" \
   -netdev "user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:$ssh_port-10.0.2.15:22" \

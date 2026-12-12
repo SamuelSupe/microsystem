@@ -25,7 +25,7 @@ impl<D: BlockDevice> FileService<D> {
         Ok(Self {
             vfs: Vfs::new(device)?,
             writeback_interval_ns: 1_000_000_000,
-            next_writeback_ns: now_ns + 1_000_000_000,
+            next_writeback_ns: now_ns.saturating_add(1_000_000_000),
         })
     }
     pub fn read(&self, path: &str) -> Result<Vec<u8>, Error> {
@@ -116,12 +116,15 @@ impl<D: BlockDevice> FileService<D> {
     pub fn sync(&mut self) -> Result<(), Error> {
         self.vfs.sync()
     }
+    pub fn writeback_deadline(&self) -> u64 {
+        self.next_writeback_ns
+    }
     pub fn poll_writeback(&mut self, now_ns: u64) -> Result<bool, Error> {
         if now_ns < self.next_writeback_ns {
             return Ok(false);
         }
-        self.vfs.sync()?;
         self.next_writeback_ns = now_ns.saturating_add(self.writeback_interval_ns);
+        self.vfs.sync()?;
         Ok(true)
     }
     pub fn collect_once(&mut self) -> Result<bool, Error> {

@@ -118,6 +118,22 @@ pub(super) fn fault(
 }
 
 pub(super) fn commit(task: usize, address: u64, write: bool) -> Result<(), Status> {
+    if map_missing_page(task, address, write)? {
+        let asid = ASID_BASE + task as u16;
+        if is_heap(task, address) {
+            // Fixed heaps have preallocated page tables. Only the new leaf
+            // can be stale. Anonymous mappings may also add a branch.
+            arch::invalidate_user_page(asid, address);
+        } else {
+            arch::invalidate_user_asid(asid);
+        }
+    }
+    Ok(())
+}
+
+// Callers hold the scheduler lock and publish new mappings before returning
+// to user mode. A range commit needs one invalidation, not one per page.
+fn map_missing_page(task: usize, address: u64, write: bool) -> Result<bool, Status> {
     let space = unsafe { &mut (&mut *SPACES.0.get())[task] };
     let rights = if is_heap(task, address) {
         vm::READ | vm::WRITE
@@ -128,7 +144,7 @@ pub(super) fn commit(task: usize, address: u64, write: bool) -> Result<(), Statu
         return Err(Status::AccessDenied);
     }
     if descriptor(task, address).is_some_and(arch::page_table_present) {
-        return Ok(());
+        return Ok(false);
     }
     if task >= super::APPLICATION_START && physical_memory::free_frames() <= 64 {
         space.allocation_failures += 1;
@@ -151,8 +167,7 @@ pub(super) fn commit(task: usize, address: u64, write: bool) -> Result<(), Statu
     };
     *entry = arch::page_table_entry(page, arch::user_page_flags(rights & vm::WRITE != 0, false));
     space.resident_pages += 1;
-    arch::invalidate_user_asid(ASID_BASE + task as u16);
-    Ok(())
+    Ok(true)
 }
 
 pub(super) fn descriptor(task: usize, address: u64) -> Option<u64> {
@@ -198,19 +213,34 @@ fn descriptor_mut(
 
 fn release_range(task: usize, start: u64, bytes: u64) {
     let space = unsafe { &mut (&mut *SPACES.0.get())[task] };
-    for address in (start..start + bytes).step_by(4096) {
-        if let Some(entry) = descriptor_mut(task, address, false).ok().flatten() {
-            if arch::page_table_present(*entry) {
-                let page = arch::page_table_physical(*entry);
+    // Retire in bounded groups. No physical page can be recycled while a
+    // stale translation to it may still exist on the other CPU.
+    let mut retired = [0u64; 32];
+    let end = start + bytes;
+    for base in (start..end).step_by(retired.len() * 4096) {
+        let mut count = 0;
+        for address in (base..end.min(base + retired.len() as u64 * 4096)).step_by(4096) {
+            if let Some(entry) = descriptor_mut(task, address, false).ok().flatten()
+                && arch::page_table_present(*entry)
+            {
+                retired[count] = arch::page_table_physical(*entry);
+                count += 1;
                 *entry = 0;
-                arch::invalidate_user_asid(ASID_BASE + task as u16);
-                let _ = physical_memory::release(page);
-                space.resident_pages -= 1;
             }
         }
+        if count > 0 {
+            arch::invalidate_user_asid(ASID_BASE + task as u16);
+            for &page in &retired[..count] {
+                let _ = physical_memory::release(page);
+            }
+            space.resident_pages -= count as u32;
+        }
+    }
+    if is_heap(task, start) {
+        return;
     }
     if let Some(memory) = task_memory_mut(task) {
-        for branch in &mut memory.level2[(vm::START >> 21) as usize..(vm::END >> 21) as usize] {
+        for branch in &mut memory.level2[(start >> 21) as usize..=((end - 1) >> 21) as usize] {
             if !arch::page_table_present(*branch) {
                 continue;
             }
@@ -281,6 +311,9 @@ fn commit_range(task: usize, start: u64, bytes: u64) -> Result<(), Status> {
         .step_by(4096)
         .filter(|address| !descriptor(task, *address).is_some_and(arch::page_table_present))
         .count();
+    if needed == 0 {
+        return Ok(());
+    }
     let mut tables = 0;
     if (vm::START..vm::END).contains(&start) {
         let memory = task_memory(task).ok_or(Status::Fault)?;
@@ -297,10 +330,14 @@ fn commit_range(task: usize, start: u64, bytes: u64) -> Result<(), Status> {
         space(task).allocation_failures += 1;
         return Err(Status::NoMemory);
     }
-    for address in (first..last).step_by(4096) {
-        commit(task, address, true)?;
+    if last - first == 4096 {
+        return commit(task, first, true);
     }
-    Ok(())
+    let result = (first..last)
+        .step_by(4096)
+        .try_for_each(|address| map_missing_page(task, address, true).map(|_| ()));
+    arch::invalidate_user_asid(ASID_BASE + task as u16);
+    result
 }
 
 pub(super) fn is_heap(task: usize, address: u64) -> bool {

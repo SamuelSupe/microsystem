@@ -463,6 +463,9 @@ user_ipc_server:
 .balign 4
 
 .macro save_kernel_callee
+    // An intervening S-mode timer trap would overwrite sepc with a kernel PC.
+    // Keep SIE clear until sret restores interrupts from SPIE.
+    csrci sstatus, SSTATUS_SIE
     addi sp, sp, -112
     sd ra, 0(sp)
     sd s0, 8(sp)
@@ -508,11 +511,11 @@ enter_user_with_stack:
     mv t1, a1
     ld a0, 0(a2)
     ld a1, 8(a2)
-    ld a2, 16(a2)
     ld a3, 24(a2)
     ld a4, 32(a2)
     ld a5, 40(a2)
     ld a6, 48(a2)
+    ld a2, 16(a2)
     csrw sepc, t0
     mv sp, t1
     j enter_user_return
@@ -539,6 +542,11 @@ enter_user_rr:
     j enter_user_service
 
 enter_user_return:
+    // In the regression kernel, make an interrupt pending in the window
+    // between installing the user PC and sret. It must arrive in U-mode.
+    .if {force_entry_irq}
+    csrsi sip, 2
+    .endif
     csrr t1, sstatus
     li t2, SSTATUS_SPP | SSTATUS_SIE
     not t2, t2

@@ -125,8 +125,6 @@ pub extern "C" fn _start() -> ! {
         .try_into()
         .unwrap();
     let mut sessions = [NetworkSession::EMPTY; NETWORK_SESSION_LIMIT];
-    let mut pending_ssh = None;
-    let mut pending_network = None;
     let _ = microsystem_user_rt::debug_write(
         b"[net] interfaces initialized; DHCP/SLAAC acquisition asynchronous=true\n",
     );
@@ -150,56 +148,44 @@ pub extern "C" fn _start() -> ! {
                 }
             }
         }
-        if service_ssh(&mut sockets, &ssh, frame, &mut pending_ssh).is_err() {
-            microsystem_user_rt::exit(6);
+        let ssh_active = service_request(boot_cap::SSH_NETWORK_ENDPOINT, |request, reply| {
+            handle_ssh(request, reply, &mut sockets, &ssh, frame)
+        })
+        .unwrap_or_else(|_| microsystem_user_rt::exit(6));
+        let network_active = service_request(boot_cap::NETWORK_ENDPOINT, |request, reply| {
+            handle_network(
+                request,
+                reply,
+                &mut sockets,
+                &outbound,
+                &datagrams,
+                &mut sessions,
+            )
+        })
+        .unwrap_or_else(|_| microsystem_user_rt::exit(7));
+        if ssh_active || network_active {
+            let _ = microsystem_user_rt::yield_now();
+        } else {
+            let now = microsystem_user_rt::clock_now().unwrap_or(0);
+            let _ = microsystem_user_rt::ipc_wait_until(now.saturating_add(1_000_000));
         }
-        if service_network(
-            &mut sockets,
-            &outbound,
-            &datagrams,
-            &mut sessions,
-            &mut pending_network,
-        )
-        .is_err()
-        {
-            microsystem_user_rt::exit(7);
-        }
-        let _ = microsystem_user_rt::yield_now();
     }
 }
 
-fn service_ssh(
-    sockets: &mut NetworkStack,
-    ssh: &[SocketRef; SSH_CONNECTIONS],
-    frame: microsystem_abi::CapHandle,
-    pending: &mut Option<Message>,
-) -> Result<(), Status> {
-    let mut request = if let Some(request) = pending.take() {
-        request
-    } else {
-        let deadline = microsystem_user_rt::clock_now()?.saturating_add(100_000);
-        let mut request = Message::new(protocol::NETWORK, 0);
-        match microsystem_user_rt::ipc_recv(boot_cap::SSH_NETWORK_ENDPOINT, &mut request, deadline)
-        {
-            Err(Status::TimedOut) => return Ok(()),
-            Err(status) => return Err(status),
-            Ok(()) => request,
-        }
-    };
-    let mut reply = Message::new(protocol::NETWORK, request.opcode);
-    reply.words[5] = handle_ssh(&request, &mut reply, sockets, ssh, frame) as i64 as u64;
-    let deadline = microsystem_user_rt::clock_now()?;
-    match microsystem_user_rt::ipc_reply_recv(
-        boot_cap::SSH_NETWORK_ENDPOINT,
-        &reply,
-        &mut request,
-        deadline,
-    ) {
-        Ok(()) => *pending = Some(request),
-        Err(Status::TimedOut) => {}
+fn service_request(
+    endpoint: CapHandle,
+    handler: impl FnOnce(&Message, &mut Message) -> Status,
+) -> Result<bool, Status> {
+    let mut request = Message::new(protocol::NETWORK, 0);
+    match microsystem_user_rt::ipc_try_recv(endpoint, &mut request) {
+        Err(Status::Busy) => return Ok(false),
         Err(status) => return Err(status),
+        Ok(()) => {}
     }
-    Ok(())
+    let mut reply = Message::new(protocol::NETWORK, request.opcode);
+    reply.words[5] = handler(&request, &mut reply) as i64 as u64;
+    microsystem_user_rt::ipc_reply(endpoint, &reply)?;
+    Ok(true)
 }
 
 fn handle_ssh(
@@ -329,41 +315,6 @@ fn ssh_connection(ssh: &[SocketRef; SSH_CONNECTIONS], connection: u64) -> Option
         .checked_sub(1)
         .and_then(|index| ssh.get(index as usize))
         .copied()
-}
-
-fn service_network(
-    sockets: &mut NetworkStack,
-    outbound: &[SocketRef; OUTBOUND_CONNECTIONS],
-    datagrams: &[SocketRef; UDP_CONNECTIONS],
-    sessions: &mut [NetworkSession; NETWORK_SESSION_LIMIT],
-    pending: &mut Option<Message>,
-) -> Result<(), Status> {
-    let mut request = if let Some(request) = pending.take() {
-        request
-    } else {
-        let deadline = microsystem_user_rt::clock_now()?.saturating_add(100_000);
-        let mut request = Message::new(protocol::NETWORK, 0);
-        match microsystem_user_rt::ipc_recv(boot_cap::NETWORK_ENDPOINT, &mut request, deadline) {
-            Err(Status::TimedOut) => return Ok(()),
-            Err(status) => return Err(status),
-            Ok(()) => request,
-        }
-    };
-    let mut reply = Message::new(protocol::NETWORK, request.opcode);
-    reply.words[5] =
-        handle_network(&request, &mut reply, sockets, outbound, datagrams, sessions) as i64 as u64;
-    let deadline = microsystem_user_rt::clock_now()?;
-    match microsystem_user_rt::ipc_reply_recv(
-        boot_cap::NETWORK_ENDPOINT,
-        &reply,
-        &mut request,
-        deadline,
-    ) {
-        Ok(()) => *pending = Some(request),
-        Err(Status::TimedOut) => {}
-        Err(status) => return Err(status),
-    }
-    Ok(())
 }
 
 fn handle_network(

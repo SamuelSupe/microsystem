@@ -12,47 +12,29 @@ MicroSystem 是一个小型、明确、端到端的操作系统实验。它并�
 
 ## 当前目标与实现状态
 
-三个启动 profile 都已有真实 QEMU 串口证据。当前已验证的 RISC-V 链路是
-RV64GC、QEMU `virt`、默认 OpenSBI 的 M-mode → S-mode 交接、Sv39、双 hart、
-PLIC/SBI 定时器与中断服务、PCI VirtIO，以及 RISC-V IOMMU；串口完整到达
-`[system] shutdown`。
+MicroSystem 支持三种 QEMU 启动配置，均使用两个虚拟 CPU 和 256 MiB 内存。
+默认架构为 AArch64。RV64GC 在 `virt` 上使用 OpenSBI 和 Sv39，x86_64 在 Q35
+上使用 GRUB Multiboot2 镜像。设备、中断和内存管理细节见[架构文档](docs/architecture.md)。
 
-RISC-V IOMMU gate 记录为
-`blocked=true sentinel=true event=0xf stream-id=0x10 completion-error=false`。
-同一运行还验证了 DMA map/unmap、RNG first-fill、MFS recovery 与 clean
-`fsck`、串口 shell 完整文件系统命令矩阵、Mica 8 KiB 参数/输入路径，以及
-network/DNS。AArch64 build 和串口运行也到达 shutdown。`make test` 日志内建
-host suites 合计 `81/81`（`22+9+6+9+11+24`）；另行运行的 shell parser 为
-`6/6`，因此合并记录的 host checks 是 `87/87`，不能写成 `make test` 自带
-`87`。
+图形桌面和串口 Shell 共用系统服务与 MFS1 卷。窗口只提交发生变化的区域，
+空闲服务可以休眠，存储服务重启后按依赖顺序恢复。对照方法、失败轮次和
+各架构的实测范围见[性能与稳定性验证](docs/desktop-performance.md)。
 
-精确的 `make ARCH=aarch64 test` 与 `make ARCH=riscv64 test` 完整矩阵仍是
-`validation in progress`；执行中的状态不得写成 PASS。
-
-x86_64 路径也已通过聚焦的 QEMU 串口验收。它使用
-`x86_64-unknown-none` target、GRUB Multiboot2 ISO、带两个 vCPU 的 QEMU Q35、
-local APIC/IOAPIC 路由、Intel VT-d 与 VirtIO 设备。`ARCH=x86_64 make build`
-已通过；聚焦验收已到达 SMP/RR/IPC、常驻 EL0 服务、DMA 阻断探针、VirtIO-blk
-INTx completion、block/MFS I/O，以及串口 shell 的 `help` 和 `shutdown`。
-完整的 `make ARCH=x86_64 test` 矩阵尚未执行，不能宣称 PASS。
-
-最新源码还加入了常驻 EL0 `db` 服务和 `microsystem-sql` 库：通过串口 shell
+系统还包括常驻 EL0 `db` 服务和 `microsystem-sql` 库：通过串口 shell
 的 `sql` 命令提供有界 CRUD SQL 子集，使用 capability 约束的 protocol 10
 IPC 端点，并通过 MFS1 以 CRC32C 校验和原子替换持久化 MSQLDB1 snapshot。
 这是 MicroSystem 自有存储格式，不是 SQLite 兼容实现。
 
-GUI renderer 也已切换到浅蓝色系统界面：浅色 system bar、居中的 Dock 风格
-启动区域、圆角窗口、左侧红/黄/绿控制点，以及蓝色 focus/selection accent。
-GUI ABI 与 capability 边界保持不变；下面仓库内的 PNG 是此前的 VNC 画面，不
-宣称是这次视觉刷新后的现场捕获。
-
 ## 运行画面
 
-下面的画面来自仓库已有的 QEMU GUI profile；该 profile 会通过默认 `5900` 端口向 VNC 提供 guest 画面，是一张真实 GUI 帧：其中包含代码绘制的桌面、Terminal、Mica Counter、Monitor，以及 Files、Reader、Editor 启动器。
+桌面启动时会打开终端、文件浏览器和系统监视器。点击脚本即可预览，按 **F5** 刷新目录，
+按 **Ctrl+Space** 切换拼音输入。顶部窗口栏用于切换和恢复窗口，底部 Dock 可以打开
+终端、文件、监视器、阅读器和编辑器。
 
-![通过 GUI/VNC 路径捕获的 MicroSystem 桌面](docs/assets/microsystem-vnc.png)
+![MicroSystem 在 AArch64 QEMU 中运行的桌面](docs/assets/microsystem-vnc.png)
 
-*这是此前 VNC-backed GUI 运行产生的 QMP screendump，不是 mockup，也不是 VNC 客户端外壳截图。本轮功能改进的定向运行记录另见运行手册。*
+这张 1024×768 截图由 QMP 从启用 VNC 的虚拟机直接采集。山湖壁纸、窗口、图标、文字和
+实时图表均由系统绘制。操作方式和验证步骤见[桌面指南](docs/gui.md)。
 
 ## 系统架构
 
@@ -105,12 +87,8 @@ ARCH=x86_64 make build
 ARCH=x86_64 make run                 # x86_64 Q35 串口路径
 ```
 
-上面的命令是 AArch64 路径。`ARCH=riscv64 make build` 和
-`ARCH=riscv64 make run` 会选择当前已验证的 RISC-V target/QEMU 路径；
-`ARCH=x86_64 make build` 和 `ARCH=x86_64 make run` 会选择 x86_64 target 与
-串口 QEMU 路径。x86_64 profile 使用 GRUB Multiboot2 ISO、Q35、两个 vCPU、
-local APIC/IOAPIC、Intel VT-d 与 VirtIO。其聚焦验收已通过，但完整的
-`ARCH=x86_64 make test` 矩阵仍未执行。下面是 RISC-V 的低层命令形状：
+同一组命令可通过 `ARCH=riscv64` 或 `ARCH=x86_64` 选择架构。例如，
+`make ARCH=riscv64 gui` 可以启动 RV64GC 桌面。下面给出 RISC-V 的底层命令示例。
 
 ```sh
 ARCH=riscv64 cargo build --release \
@@ -190,7 +168,13 @@ GUI Terminal 与串口 shell 共享文件系统 parser、别名、引号参数�
 `service restart NAME`。init 按依赖顺序恢复服务，并限制重试次数。GUI Terminal
 的 `sleep`/`wait` 异步执行，可用 Ctrl+C 中断，期间仍能操作桌面。原生进程
 容量为 16；堆与匿名区域按需分配，分配器支持超出初始堆的分配及回收。
-`make test-recovery` 使用独立磁盘副本验证 AArch64 服务恢复与命令中断。
+`make test-perf` 在独立磁盘副本上测量桌面启动、空闲 IPC、八次写入与同步，
+并在存储服务重启后核对数据。测试条件和结果见[性能与稳定性验证](docs/desktop-performance.md)。
+
+`make test-recovery` 使用独立磁盘副本验证服务恢复与命令中断。
+`make test-flush` 延迟两次刷盘，再挂起下一次刷盘，检查提交时机、故障恢复、内容读回和离线一致性。
+`make test-soak` 循环验证原子写入、原生程序执行和网络恢复，默认运行 12 轮，
+可用 `MICROSYSTEM_SOAK_ROUNDS=240 make test-soak` 延长测试。
 整体功能完善进度见[工作清单](.workflow/os-maturity/plan.md)。
 
 账户、角色、文件/进程所属用户、公钥管理、SSH 主机密钥轮换与本地审计见
@@ -240,16 +224,10 @@ Reader 最多跟随 8 次 HTTP(S) 重定向；点击 Save 可将不超过 32,512
 
 ## 已记录的验收证据
 
-仓库保留了详细 runbook 与原始 workflow 结果。较早的验收记录包括上面的 RISC-V
-QEMU 串口/IOMMU/设备 gate、AArch64 build 与串口 shutdown，以及聚焦的 x86_64
-QEMU 验收（常驻服务、Intel VT-d、VirtIO-blk INTx、block/MFS I/O 与 shell
-shutdown）。此外还有 `make test` 内建
-host suites `81/81`，以及另行 shell parser `6/6`（合并记录 `87/87`）。精确的
-`make ARCH=aarch64 test`、`make ARCH=riscv64 test` 与 `make ARCH=x86_64 test` 的
-完整矩阵尚未全部通过：最新 AArch64 矩阵通过 host suites 和串口 smoke 后，
-在断电持久化阶段失败；挂载卷重启恢复也仍有未解决问题。本轮定向验收与旧矩阵证据分别记录。证据来源与边界见
-[`docs/runbook.md`](docs/runbook.md) 和
-[`.workflow/microsystem-kernel/results/tests.md`](.workflow/microsystem-kernel/results/tests.md)。
+[验证报告](docs/desktop-performance.md)记录了启动、写入同步、服务恢复和桌面操作的实测结果。
+`make test` 先执行整个 Rust 工作区的锁定依赖测试，再运行所选架构的 QEMU 脚本。
+各项验证的命令、日志位置和故障排查步骤见[运行手册](docs/runbook.md)。
+[历史记录](.workflow/microsystem-kernel/results/tests.md)对应较早版本。
 
 ## 仓库结构
 

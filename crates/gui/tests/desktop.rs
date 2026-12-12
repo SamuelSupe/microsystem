@@ -1,7 +1,7 @@
 use microsystem_abi::{Status, gui};
 use microsystem_gui::{
     DESKTOP_ICON_SIZE, DESKTOP_ICON_TOP, DESKTOP_ICONS, Desktop, MIN_HEIGHT, MIN_WIDTH,
-    TASKBAR_HEIGHT, WindowState, desktop_icon_at,
+    WindowState, desktop_icon_at,
 };
 
 fn rect(x: i32, y: i32, width: u32, height: u32) -> gui::Rect {
@@ -26,7 +26,10 @@ fn create_clamps_geometry_and_bounds_title_storage() {
         .expect("valid positive geometry should be clamped");
     let window = desktop.window(id).expect("window exists");
 
-    assert_eq!(window.rect, rect(0, 0, MIN_WIDTH as u32, MIN_HEIGHT as u32));
+    assert_eq!(
+        window.rect,
+        rect(0, gui::WORK_AREA.y, MIN_WIDTH as u32, MIN_HEIGHT as u32)
+    );
     assert_eq!(window.restore, window.rect);
     assert_eq!(window.title_len as usize, microsystem_gui::TITLE_BYTES);
     assert_eq!(&window.title[..window.title_len as usize], &title[..64]);
@@ -72,7 +75,9 @@ fn desktop_capacity_covers_builtin_and_multiple_application_windows() {
     }
     for client in 4..4 + gui::MAX_DYNAMIC_CLIENTS as u8 {
         for _ in 0..gui::MAX_CLIENT_WINDOWS {
-            desktop.create_window(client, rect(20, 20, 320, 220), b"window").unwrap();
+            desktop
+                .create_window(client, rect(20, 20, 320, 220), b"window")
+                .unwrap();
         }
     }
     assert_eq!(
@@ -81,9 +86,17 @@ fn desktop_capacity_covers_builtin_and_multiple_application_windows() {
     );
     let removed = desktop.window_for_client(4).unwrap().id;
     desktop.remove_window(removed).unwrap();
-    let replacement = desktop.create_window(4, rect(20, 20, 320, 220), b"replacement").unwrap();
+    let replacement = desktop
+        .create_window(4, rect(20, 20, 320, 220), b"replacement")
+        .unwrap();
     assert_ne!(replacement, removed);
-    assert_eq!(desktop.z_order().filter(|window| window.client == 4).count(), gui::MAX_CLIENT_WINDOWS);
+    assert_eq!(
+        desktop
+            .z_order()
+            .filter(|window| window.client == 4)
+            .count(),
+        gui::MAX_CLIENT_WINDOWS
+    );
 }
 
 #[test]
@@ -91,16 +104,30 @@ fn composition_commits_selected_utf8_and_discards_on_focus_change() {
     use microsystem_gui::composition::{Composition, Input};
     let mut input = Composition::new("ni\t你\nni\t尼\nnihao\t你好\n");
     input.focus(1);
-    assert!(matches!(input.key(57, true, true, false, false, None), Input::Consumed));
-    for letter in b"ni" { input.key(30, true, false, false, false, Some(*letter)); }
+    assert!(matches!(
+        input.key(57, true, true, false, false, None),
+        Input::Consumed
+    ));
+    for letter in b"ni" {
+        input.key(30, true, false, false, false, Some(*letter));
+    }
     assert_eq!(input.candidates()[..2], ["你", "尼"]);
-    let Input::Commit { text, length } = input.key(3, true, false, false, false, None) else { panic!("candidate missing"); };
+    let Input::Commit { text, length } = input.key(3, true, false, false, false, None) else {
+        panic!("candidate missing");
+    };
     assert_eq!(core::str::from_utf8(&text[..length]).unwrap(), "尼");
-    for letter in b"nihao" { input.key(30, true, false, false, false, Some(*letter)); }
+    for letter in b"nihao" {
+        input.key(30, true, false, false, false, Some(*letter));
+    }
     assert!(input.focus(2));
     assert!(input.text().is_empty());
-    assert!(matches!(input.key(28, true, false, false, false, None), Input::Pass));
-    for letter in b"nihao" { input.key(30, true, false, false, false, Some(*letter)); }
+    assert!(matches!(
+        input.key(28, true, false, false, false, None),
+        Input::Pass
+    ));
+    for letter in b"nihao" {
+        input.key(30, true, false, false, false, Some(*letter));
+    }
     input.key(14, true, false, false, false, None);
     assert_eq!(input.text(), "niha");
     input.key(1, true, false, false, false, None);
@@ -114,10 +141,17 @@ fn composition_bounds_preedit_and_ignores_invalid_dictionary_entries() {
     input.key(57, true, true, false, false, None);
     input.key(30, true, false, false, false, Some(b'a'));
     assert_eq!(input.candidates()[0], "啊");
-    assert!(matches!(input.key(46, true, true, false, false, Some(b'c')), Input::Pass));
-    for _ in 0..40 { input.key(30, true, false, false, false, Some(b'a')); }
+    assert!(matches!(
+        input.key(46, true, true, false, false, Some(b'c')),
+        Input::Pass
+    ));
+    for _ in 0..40 {
+        input.key(30, true, false, false, false, Some(b'a'));
+    }
     assert_eq!(input.text().len(), 32);
-    let Input::Commit { text, length } = input.key(28, true, false, false, false, None) else { panic!("raw preedit missing"); };
+    let Input::Commit { text, length } = input.key(28, true, false, false, false, None) else {
+        panic!("raw preedit missing");
+    };
     assert_eq!(&text[..length], &[b'a'; 32]);
 }
 
@@ -170,20 +204,17 @@ fn move_resize_and_state_actions_preserve_restore_geometry() {
 
     desktop.move_window(id, -30, -40).unwrap();
     assert_eq!(desktop.window(id).unwrap().rect.x, 0);
-    assert_eq!(desktop.window(id).unwrap().rect.y, 0);
+    assert_eq!(desktop.window(id).unwrap().rect.y, gui::WORK_AREA.y);
     desktop.resize_window(id, 1, 1).unwrap();
     assert_eq!(
         desktop.window(id).unwrap().rect,
-        rect(0, 0, MIN_WIDTH as u32, MIN_HEIGHT as u32)
+        rect(0, gui::WORK_AREA.y, MIN_WIDTH as u32, MIN_HEIGHT as u32)
     );
 
     desktop.action(id, gui::WindowAction::Maximize).unwrap();
     let maximized = desktop.window(id).unwrap();
     assert_eq!(maximized.state, WindowState::Maximized);
-    assert_eq!(
-        maximized.rect,
-        rect(0, 0, gui::WIDTH, gui::HEIGHT - TASKBAR_HEIGHT as u32)
-    );
+    assert_eq!(maximized.rect, gui::WORK_AREA);
     assert_eq!(
         desktop.move_window(id, 10, 10),
         Err(Status::Busy),
@@ -195,7 +226,7 @@ fn move_resize_and_state_actions_preserve_restore_geometry() {
     assert_eq!(desktop.window(id).unwrap().state, WindowState::Normal);
     assert_eq!(
         desktop.window(id).unwrap().rect,
-        rect(0, 0, MIN_WIDTH as u32, MIN_HEIGHT as u32)
+        rect(0, gui::WORK_AREA.y, MIN_WIDTH as u32, MIN_HEIGHT as u32)
     );
     desktop.action(id, gui::WindowAction::Minimize).unwrap();
     assert_eq!(desktop.window(id).unwrap().state, WindowState::Minimized);
@@ -225,6 +256,64 @@ fn closed_window_slot_can_be_reused_for_reopen() {
 }
 
 #[test]
+fn diagonal_resize_tracks_both_axes_and_keeps_the_top_left_anchored() {
+    let mut desktop = Desktop::new();
+    let original = rect(160, 100, 360, 200);
+    let id = desktop.create_window(1, original, b"Example").unwrap();
+    let start = (518, 298);
+    desktop
+        .drag_resize(id, original, start, (638, 298))
+        .unwrap();
+    desktop
+        .drag_resize(id, original, start, (638, 368))
+        .unwrap();
+    assert_eq!(desktop.window(id).unwrap().rect, rect(160, 100, 480, 270));
+    desktop
+        .drag_resize(id, original, start, (1023, 767))
+        .unwrap();
+    assert_eq!(
+        desktop.window(id).unwrap().rect,
+        rect(
+            160,
+            100,
+            gui::WIDTH - 160,
+            gui::HEIGHT - gui::DOCK_HEIGHT - 100
+        )
+    );
+}
+
+#[test]
+fn switching_tasks_keeps_zoom_and_reassigns_keyboard_focus() {
+    let mut desktop = Desktop::new();
+    let a = desktop
+        .create_window(1, rect(42, 72, 520, 300), b"Terminal")
+        .unwrap();
+    let b = desktop
+        .create_window(2, rect(74, 90, 320, 230), b"Files")
+        .unwrap();
+    desktop.action(b, gui::WindowAction::Maximize).unwrap();
+    desktop.activate(a).unwrap();
+    assert_eq!(desktop.tasks().map(|w| w.id).collect::<Vec<_>>(), [a, b]);
+    desktop.activate(b).unwrap();
+    assert_eq!(desktop.window(b).unwrap().rect, gui::WORK_AREA);
+    desktop.action(b, gui::WindowAction::Minimize).unwrap();
+    assert_eq!(desktop.focused(), Some(a));
+    assert_eq!(desktop.focus(b), Err(Status::NotFound));
+    desktop.activate(b).unwrap();
+    assert_eq!(desktop.window(b).unwrap().state, WindowState::Maximized);
+    desktop.action(b, gui::WindowAction::Restore).unwrap();
+    assert_eq!(desktop.window(b).unwrap().rect, rect(74, 90, 320, 230));
+    desktop.action(b, gui::WindowAction::Close).unwrap();
+    assert_eq!(desktop.focused(), Some(a));
+    assert_eq!(
+        desktop.create_window(2, gui::Rect::default(), b"bad"),
+        Err(Status::Invalid)
+    );
+    desktop.activate(b).unwrap();
+    assert_eq!(desktop.focused(), Some(b));
+}
+
+#[test]
 fn desktop_icons_hit_only_inside_their_fixed_bounds() {
     for icon in DESKTOP_ICONS {
         let right = icon.rect.x + DESKTOP_ICON_SIZE - 1;
@@ -240,12 +329,18 @@ fn desktop_icons_hit_only_inside_their_fixed_bounds() {
 
     assert_eq!(desktop_icon_at(0, DESKTOP_ICON_TOP - 1), None);
     assert_eq!(
-        desktop_icon_at(16 + DESKTOP_ICON_SIZE, DESKTOP_ICON_TOP),
+        desktop_icon_at(
+            DESKTOP_ICONS[0].rect.x + DESKTOP_ICON_SIZE,
+            DESKTOP_ICON_TOP
+        ),
         None,
         "the four-pixel gap between icons must not launch a neighboring app"
     );
     assert_eq!(
-        desktop_icon_at(16, DESKTOP_ICON_TOP + DESKTOP_ICON_SIZE),
+        desktop_icon_at(
+            DESKTOP_ICONS[0].rect.x,
+            DESKTOP_ICON_TOP + DESKTOP_ICON_SIZE
+        ),
         None
     );
 }

@@ -8,7 +8,7 @@ use microsystem_abi::{Message, Status, boot_cap, gui, protocol};
 pub extern "C" fn _start() -> ! {
     let _ = microsystem_user_rt::debug_write(b"[user] files service ELF entered EL0\n");
     let mut request = Message::new(protocol::GUI, gui::Operation::CreateWindow as u16);
-    request.words[..4].copy_from_slice(&[126, 104, 620, 440]);
+    request.words[..4].copy_from_slice(&[48, 356, 552, 296]);
     let mut reply = Message::new(protocol::GUI, 0);
     if microsystem_user_rt::ipc_call(boot_cap::GUI_FILES_ENDPOINT, &request, &mut reply, 0).is_err()
         || reply.words[0] == 0
@@ -16,7 +16,7 @@ pub extern "C" fn _start() -> ! {
         microsystem_user_rt::exit(2);
     }
     let _ = microsystem_user_rt::debug_write(
-        b"[gui] files window ready operations=open,create,mkdir,save,rename,unlink utf8=true\n",
+        b"[gui] files window ready browse=true preview=true utf8=true\n",
     );
     let _ = microsystem_user_rt::service_online();
     let _ = microsystem_user_rt::debug_write(b"[gui] files service wait=event-blocked\n");

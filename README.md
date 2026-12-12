@@ -12,51 +12,35 @@ MicroSystem is a small, explicit, end-to-end operating-system experiment. The go
 
 ## Current target and status
 
-All three boot profiles have real QEMU serial evidence. The validated RISC-V chain is
-RV64GC on QEMU `virt`, default OpenSBI M-mode handoff to S-mode, Sv39, two harts,
-PLIC/SBI timer and interrupt services, PCI VirtIO, and the RISC-V IOMMU. Its
-serial run reaches `[system] shutdown`.
+MicroSystem boots on three QEMU profiles with two virtual CPUs and 256 MiB of
+RAM. AArch64 is the default. RV64GC uses OpenSBI and Sv39 on `virt`. x86_64
+boots a Multiboot2 ISO on Q35. See [architecture](docs/architecture.md) for
+the device and interrupt contracts.
 
-The RISC-V IOMMU gate records
-`blocked=true sentinel=true event=0xf stream-id=0x10 completion-error=false`.
-The same run verifies DMA map/unmap, RNG first-fill, MFS recovery with clean
-`fsck`, the complete serial-shell filesystem command matrix, the Mica 8 KiB
-argument/input path, and network/DNS. The AArch64 build and serial run also
-reach shutdown. The `make test` log's built-in host suites total `81/81`
-(`22+9+6+9+11+24`); a separate shell-parser run adds `6/6`, so the combined
-recorded host checks are `87/87`. This does not mean `make test` itself reports
-87.
+The desktop shares the same services and MFS1 volumes as the serial shell.
+Window updates transfer only damaged regions. Idle services can sleep until
+their next poll, and storage restart brings dependent services back in order.
+The [performance and recovery report](docs/desktop-performance.md) includes
+the comparison method, failure counts and per-architecture checks.
 
-The exact `make ARCH=aarch64 test` and `make ARCH=riscv64 test` full matrices
-remain `validation in progress`; their in-flight state is not a PASS result.
-
-The x86_64 path has also passed a focused QEMU serial acceptance run. It uses the
-`x86_64-unknown-none` target, a GRUB Multiboot2 ISO, QEMU Q35 with two vCPUs,
-local APIC/IOAPIC routing, Intel VT-d, and VirtIO devices. `ARCH=x86_64 make
-build` passed; the acceptance run reached SMP/RR/IPC, resident EL0 services,
-the blocked-DMA probe, VirtIO-blk INTx completions, block/MFS I/O, and the
-serial shell's `help` and `shutdown`. The full `make ARCH=x86_64 test` matrix
-has not been run and is not claimed as PASS.
-
-The latest source snapshot also includes a resident EL0 `db` service and the
+The system includes a resident EL0 `db` service and the
 `microsystem-sql` library. It exposes a bounded CRUD subset through the serial
 shell's `sql` command, uses protocol 10 over a capability-scoped IPC endpoint,
 and persists MSQLDB1 snapshots through MFS1 with CRC32C validation and atomic
 replace. This is a MicroSystem storage format, not SQLite compatibility.
 
-The GUI renderer has also moved to a light-blue system surface: a pale system
-bar, centered Dock-like launcher area, rounded windows, left-aligned red/yellow/
-green controls, and blue focus/selection accents. The GUI ABI and capability
-boundary remain unchanged; the checked-in PNG below is an earlier VNC frame and
-does not claim to be a live capture of this visual refresh.
-
 ## See it running
 
-The image below is a real GUI frame captured from the repository's QEMU GUI profile, which exposes the guest through VNC on the default port `5900`. It shows the code-drawn desktop, Terminal, Mica Counter, Monitor, Files, Reader, and Editor launchers.
+The desktop opens with a terminal, a file browser and a live system monitor.
+Click a script to preview it, use **F5** to refresh the directory, or press
+**Ctrl+Space** to compose Chinese text. The top strip switches windows, and
+the five Dock icons open or restore Terminal, Files, Monitor, Reader and Editor.
 
-![MicroSystem desktop captured through the GUI/VNC path](docs/assets/microsystem-vnc.png)
+![MicroSystem desktop in the AArch64 QEMU guest](docs/assets/microsystem-vnc.png)
 
-*This PNG is a QMP screendump from an earlier VNC-backed GUI run, not a mockup or a screenshot of the VNC client chrome. Current focused functionality checks are recorded in the runbook.*
+This 1024×768 frame is a QMP capture of the VNC-backed guest. The landscape,
+window chrome, icons, text and live charts are drawn by the system itself.
+See the [desktop guide](docs/gui.md) for shortcuts, layout and verification.
 
 ## System architecture
 
@@ -110,14 +94,9 @@ ARCH=x86_64 make build
 ARCH=x86_64 make run                 # x86_64 Q35 serial path
 ```
 
-The commands above are the supported AArch64 path. `ARCH=riscv64 make build`
-and `ARCH=riscv64 make run` select the validated RISC-V target/QEMU path. The
-x86_64 commands `ARCH=x86_64 make build` and `ARCH=x86_64 make run` select the
-x86_64 target and serial QEMU path. The x86_64 profile uses a GRUB Multiboot2
-ISO and Q35 with two vCPUs, local APIC/IOAPIC, Intel VT-d, and VirtIO. Its
-focused acceptance
-passed, while the full `ARCH=x86_64 make test` matrix remains unrun. The
-lower-level RISC-V command shape is:
+Set `ARCH=riscv64` or `ARCH=x86_64` on the same targets to select a different
+profile. For example, `make ARCH=riscv64 gui` starts the RV64GC desktop.
+The corresponding low-level RISC-V commands are shown below.
 
 ```sh
 ARCH=riscv64 cargo build --release \
@@ -210,8 +189,15 @@ ordering and bounded retries. Terminal `sleep`/`wait` run asynchronously and
 can be interrupted with Ctrl+C while desktop input remains active. Native
 process capacity is 16. User heaps and anonymous regions are demand-backed;
 the allocator can grow beyond its initial heap and reclaim large allocations.
-Run the AArch64 service/cancellation gate with `make test-recovery`; it uses an
-isolated disk copy. The full maturity implementation is tracked in
+Run `make test-perf` for a repeatable QEMU measurement of desktop startup,
+idle IPC calls, eight write-and-fsync operations and a verified storage restart.
+See the [measurement notes](docs/desktop-performance.md) for the workload and results.
+
+Run `make test-recovery` for service recovery and command cancellation on an
+isolated disk. `make test-flush` checks slow and stalled disk flushes, remount,
+readback, and offline consistency. `make test-soak` repeats atomic writes,
+native program execution and network recovery. Set `MICROSYSTEM_SOAK_ROUNDS=240`
+for a longer run. The full maturity implementation is tracked in
 [the working ledger](.workflow/os-maturity/plan.md).
 
 Accounts, roles, per-user file/process permissions, public-key management,
@@ -265,19 +251,12 @@ the raw response (up to 32,512 bytes) below `/data`; page links remain same-orig
 
 ## Recorded acceptance evidence
 
-The repository contains the detailed runbook and raw workflow results. Earlier
-evidence records the RISC-V QEMU serial/IOMMU/device gates above, AArch64 build
-and serial shutdown, and the focused x86_64 QEMU acceptance (including
-resident services, Intel VT-d, VirtIO-blk INTx, block/MFS I/O, and shell
-shutdown). It also records `81/81` built-in `make test` host suites and a separate
-shell-parser run of `6/6` (`87/87` combined recorded host checks). The exact
-`make ARCH=aarch64 test`, `make ARCH=riscv64 test`, and `make ARCH=x86_64 test`
-matrices have not all passed for the current functionality changes. The latest
-AArch64 matrix passed host suites and serial smoke, then failed at power-cut
-persistence; mounted-volume restart recovery also remains unresolved. Focused
-checks and remaining qualification are recorded in [`docs/runbook.md`](docs/runbook.md).
-Older matrix evidence remains in
-[`.workflow/microsystem-kernel/results/tests.md`](.workflow/microsystem-kernel/results/tests.md).
+The [validation report](docs/desktop-performance.md) tracks measured startup,
+write and sync latency, service recovery and desktop tests. `make test` runs
+the locked Rust workspace tests and the selected architecture's QEMU scripts.
+The [runbook](docs/runbook.md) covers individual gates, log paths and failure
+diagnosis. [Earlier results](.workflow/microsystem-kernel/results/tests.md)
+refer to older builds.
 
 ## Repository map
 

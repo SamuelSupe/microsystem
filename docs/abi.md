@@ -19,7 +19,7 @@ stale descendants rather than relying on a slot number alone.
 
 | Protocol | Number | Main owner |
 | --- | ---: | --- |
-| `CONSOLE` | 1 | PL011 console service |
+| `CONSOLE` | 1 | Serial console service (PL011 or 16550) |
 | `BLOCK` | 2 | VirtIO block service |
 | `FILESYSTEM` | 3 | MFS1 service |
 | `PROCESS` | 4 | init/procman |
@@ -58,6 +58,9 @@ ThreadStartNative 42 init-only filesystem ELF snapshot launch
 VirtualCommit   43  materialize a writable heap/anonymous byte range
 NetworkInterfaceInfo 44  netd-only indexed MAC/link/epoch/MTU/PCI information
 IpcPeer         45  PID of the caller awaiting the current task's IPC reply
+IpcTryRecv      46  take one queued request on a readable owned endpoint
+SleepUntil      47  suspend the calling task until an absolute monotonic deadline
+NotificationWaitMasked 48  wait for matching bits on a readable notification
 ```
 
 The earlier syscall range includes `ClockNow=18`, `ThreadStart=13`,
@@ -88,6 +91,38 @@ valid Unix time; otherwise `ClockRealtime` returns `NotSupported`.
 
 ## Asynchronous IPC and service recovery
 
+`IpcTryRecv(endpoint, message)` has the same receive permissions, message
+validation and capability-transfer rules as `IpcRecv`. It returns `Busy` if
+there is no deliverable queued call and never parks the receiver. An untransferable
+queued request returns its error to the sender. Each server has **one** current
+caller across all endpoints. A second receive before replying returns
+`Invalid`. Use `ipc_reply` to finish a request before polling a different
+endpoint. It relies on `IpcReplyRecv` committing a reply before evaluating an
+expired receive deadline. Asynchronous `IpcTryCall` still requires an already
+waiting receiver.
+
+`SleepUntil(deadline_ns, flags)` uses the monotonic clock. A past or zero
+deadline returns immediately. With flags zero, the scheduler counts the task
+as blocked until the first deadline check at or after the deadline. This is
+the contract of `sleep_until`. No notification bits are consumed.
+
+`ipc_wait_until` sets `SLEEP_WAKE_ON_IPC` (1). An already queued synchronous
+call on any owned endpoint prevents sleep. A later call wakes the waiting
+server and leaves the message queued for `IpcTryRecv`. The check and transition
+to sleep share the scheduler lock, closing the race with the last poll. The
+server still selects which endpoint to process first. Other flags return
+`Invalid`. Both helpers retry `Busy` if no alternate task can run.
+
+Console opcode 3 (`ReadLineChunk`) returns up to 32 bytes. Word 0 is the length,
+words 1–4 contain the little-endian payload and word 5 is the status. Reading
+stops after CR or LF, at the capacity limit or when the UART is empty. An empty
+read reports `Busy`. Single-byte opcode 2 remains available to interactive programs.
+
+`PollInterrupt` (opcode 4) checks up to 32 fresh bytes for Ctrl+C. It returns
+the byte 3 in word 0 on success, or `Busy` if no interrupt was observed. It
+queues ordinary bytes for the next single-byte or line read. Once 1024 bytes
+are queued it stops pulling from the UART until a reader makes room.
+
 `IpcTryCall` accepts only messages without transferred caps. It returns `Busy`
 unless the endpoint owner is receiving and the caller's single reply slot is
 empty. Acceptance wakes the server without blocking the caller. `IpcPollReply`
@@ -97,6 +132,14 @@ retains the reply. Server termination completes the slot with `Io`. Caller
 termination detaches the reply; abandoned moved result caps are reclaimed.
 `NotificationPoll` requires `READ`, consumes available bits, and returns `Busy`
 when empty.
+
+`NotificationWaitMasked(handle, deadline_ns, mask)` requires `READ` and a
+nonzero mask. It atomically consumes and returns the intersection of the
+pending bits and the mask. Other bits remain available to other waiters.
+A signal covering disjoint masks can wake more than one task. Overlapping bits
+go to the first matching waiter. A zero deadline waits indefinitely. An expired
+deadline returns `TimedOut` without consuming any bits. The user runtime takes
+`(handle, mask, deadline_ns)`. Existing wait and poll calls select all bits.
 
 `SERVICE_ENDPOINT` (87/1) is held by init, shell and Terminal. Protocol 11 uses
 `List=1`, `Restart=2`, `Stop=3`, with service PID in word 0. List returns PID,
@@ -138,6 +181,10 @@ fallible Rust allocations can report physical exhaustion without a subsequent
 write fault. Application allocations preserve 64 physical pages for core
 service recovery.
 
+The user allocator tracks the contiguous committed prefix of its fixed heap.
+Unmapping batches at most 32 resident frames, invalidates translations and
+then returns those frames to the allocator.
+
 `DebugWrite=19` additionally accepts mode 3 (argument 2), restricted to the
 console service, for arbitrary byte output under the shared UART print lock.
 This preserves binary/UTF-8 fragments and prevents byte-level interleaving with
@@ -170,7 +217,12 @@ ordinary application slot and never receives service boot grants.
 Filesystem operations are `Stat=1`, `List=2`, `Read=3`, `Write=4`, `Mkdir=5`,
 `Sync=6`, `Open=7`, `Fsync=8`, `Rename=9`, `Unlink=10`, `Close=11`,
 `WriteAtomic=12`, `ReadRange=13`, `Stats=14`, `WriteRange=15`,
-`Replace=16`, `Append=17`, `Copy=18`, `Chmod=19`, `Chown=20`, and `Attributes=21`.
+`Replace=16`, `Append=17`, `Copy=18`, `Chmod=19`, `Chown=20`, `Attributes=21`,
+`MountImage=22`, `Unmount=23`, `FormatImage=24`, and `MountList=25`.
+The shell, graphical terminal and network configuration client use a 25-second
+budget for synchronous filesystem calls, allowing for both ten-second flushes
+of a pending commit. Formatting an image retains its 120-second budget.
+The desktop file browser uses short, retriable reads to remain responsive.
 Script registration uses `0x100` and unregistration `0x101`;
 requests carry `MICAFS01`, and the exact trusted CA read carries `MICACA01`.
 
@@ -390,22 +442,46 @@ its byte length in reply `words[0]`. The shared command frame is mapped RW in
 windowd; these operations complete synchronously before the client reuses it
 for Present. Clipboard operations do not modify retained scenes or sequences.
 
+For `Text` commands, `argument` selects monospace (0), label (1), button
+(2) or field (3) rendering. ASCII editing advances by 9 pixels and wide glyphs
+by 18. The work area begins at (0, 30) and measures 1024×658. Client content
+starts 2 pixels in from the left and below the 32-pixel title bar.
+
+`MonitorSample=13` on the monitor events endpoint returns free frames (low
+32 bits), CPU count (bits 32–47), runnable and blocked counts (8 bits each)
+in word 0. Words 1–4 hold kernel heap used and total bytes, interrupt count
+and IPC call count. Word 5 is the status. The monitor retains its SystemInfo
+grant. Windowd computes rates from samples and elapsed monotonic time.
+
 The event ring has `PointerMove`, `PointerButton`, `PointerWheel`, `Key`,
 `TextInput`, `Focus`, `Configure`, `Expose` and `CloseRequested`. Pointer moves
-may be coalesced when full; button, key, configure, expose and close events use
-bounded backpressure. `script::EVENT_GUI` signals the ring. The GUI config
+may be dropped when full. Button, key, configure, expose and close events use
+bounded backpressure. The producer publishes the head and the consumer returns
+the tail with release ordering. The peer uses acquire loads. Cursors wrap at the
+largest complete multiple of the 126-slot capacity that fits in a u32.
+`EventConsumed` remains available to synchronous clients. Acknowledgements
+cannot move backwards or past the published head. `script::EVENT_GUI` signals the
+ring. The interpreter waits only for that bit. Its launcher waits for file/eval
+completion or exit on the shared notification. The GUI config
 endpoint (54/1) is write-owned by init and read-owned by windowd; each dynamic
 client gets one identity-bound endpoint, and the desktop supports eight dynamic
 clients, with four windows each, in addition to the three built-in windows
 (35 total). The GUI memory pool allows 1,536 pages, covering scanout, retained
 scenes, staging and the input dictionary.
 
-The partial-Present contract is bounded through user-rt, kernel, GPU and windowd;
-pointer movement contributes damage rectangles and input is batched at 16. The
-final marker is `partial-present=true rect=1024x720+0,48`; the renderer marker
-is `damage-merge=true local-window-damage=true command-cull=true glyph-cache=2way
-input-batch=16`. The network driver marker records
-`virtio-net ... rx-buffers=2`. These changes do not alter the ABI or permissions.
+The partial-Present contract is bounded through user-rt, kernel, GPU and windowd.
+The marker `partial-present=true rect=WxH+X,Y` records the first partial region.
+Its exact geometry depends on input and sample timing. The compositor can
+submit up to six disjoint regions per frame. Input is batched at 16 events.
+
+## x86_64 user entry
+
+Services and applications start with the SysV calling convention. Their fourth
+entry argument is in `rcx`, including the flag that tells a restarted device
+manager to reuse the existing transport. Syscall argument four remains in
+`r10`. The kernel arranges any application arguments beyond the sixth on the
+callee-aligned user stack before mapping the initial register arguments.
+Restoring an interrupted thread preserves its saved registers.
 
 ## Topology and address-space numbers
 

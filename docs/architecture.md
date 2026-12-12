@@ -20,10 +20,8 @@ The IOMMU fault gate records
 The same run verifies DMA map/unmap, RNG first-fill, MFS recovery with clean
 `fsck`, the complete serial-shell filesystem command matrix, the Mica 8 KiB
 argument/input path, and network/DNS. The AArch64 build and serial run also
-reach shutdown. The `make test` log's built-in host suites total `81/81`
-(`22+9+6+9+11+24`); a separate shell-parser run adds `6/6`, for `87/87`
-combined recorded host checks. `make test` itself is not being described as
-`87`.
+reach shutdown. Current workspace and QEMU checks are listed in the
+[measurement report](desktop-performance.md).
 
 `ARCH=riscv64` selects this validated RISC-V target/QEMU path. The command shape
 is:
@@ -55,12 +53,6 @@ PCI VirtIO, and RISC-V IOMMU command/device/fault queue code. The IOMMU
 fault-probe marker above confirms blocked DMA reaches the expected sentinel
 without a completion error.
 
-Evidence remains profile-specific: the listed RISC-V gates are current QEMU
-evidence, while the exact `make ARCH=aarch64 test` and
-`make ARCH=riscv64 test` full matrices remain `validation in progress`. The
-x86_64 focused QEMU acceptance is passed, but `make ARCH=x86_64 test` has not
-been run and is not a PASS result.
-
 ### x86_64 Q35/Multiboot2/VT-d contract
 
 The x86_64 build target is `x86_64-unknown-none`. `xtask` places the kernel in
@@ -74,8 +66,17 @@ MMIO window and the probed size of its assigned BAR, validates common and
 notification region sizes, and checks queue notification offsets before
 writing them.
 
-`ARCH=x86_64 make build` passed; the full `make ARCH=x86_64 test` matrix has not
-been run and is not a PASS result.
+For removable devices behind a PCIe root port, the launch profile passes
+`-global ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off`. MicroSystem polls
+the PCIe slot registers and acknowledges ejection through the slot control
+register. QEMU's [ICH9 default](https://github.com/qemu/qemu/blob/v10.0.2/hw/acpi/ich9.c#L402-L410)
+enables ACPI bridge hotplug and [Q35 hides native slot hotplug](https://github.com/qemu/qemu/blob/v10.0.2/hw/i386/pc_q35.c#L236-L247)
+in that configuration. The guest does not execute ACPI hotplug control methods.
+
+The x86_64 kernel writes 0x10 to QEMU's `isa-debug-exit` on a clean shutdown.
+The QEMU process returns 33 in that case. `xtask` accepts that code on this
+profile and propagates the failure code 35. The smoke gate also requires an
+explicit shutdown marker in the guest log.
 
 The supported serial command shape is:
 
@@ -150,6 +151,24 @@ that exceed its initial heap. `VirtualStats` and process owned-page counters
 expose memory use. The allocator no longer preallocates and clears 1 MiB for
 every ordinary task or 32 MiB for each storage/database service.
 
+## Serial console
+
+At boot the kernel enables the PL011 receive FIFO on AArch64 and selects
+the 14-byte receive trigger on the 16550-compatible UARTs on RISC-V and x86_64.
+It leaves the device's current mode intact if input is already pending. A
+mode change can clear buffered data, as illustrated by the QEMU implementations
+of [PL011](https://github.com/qemu/qemu/blob/v10.0.2/hw/char/pl011.c#L418-L421)
+and [16550](https://github.com/qemu/qemu/blob/v10.0.2/hw/char/serial.c#L379-L392).
+The [16550 receive trigger](https://github.com/qemu/qemu/blob/v10.0.2/hw/char/serial.c#L519-L537)
+affects how many bytes the host can supply at once. A polled read can still
+return a single available character immediately.
+
+The console reads up to 32 bytes into each IPC reply and stops at the first
+line ending. This preserves the boundary between a shell command and input
+intended for the next consumer. While the Mica REPL evaluates a line, polling
+for Ctrl+C buffers ordinary bytes for subsequent reads. See the
+[console protocol](abi.md#syscalls-and-process-operations).
+
 ## Service lifecycle
 
 Init supervises every started service except itself. The kernel retains service
@@ -163,6 +182,10 @@ Init stops dependent services and script sessions, then restarts in dependency
 order. Startup has a 120-second limit. Recovery waits 1, 2, 4, 8, 16 and then
 30 seconds between repeated failures, with eight attempts before an explicit
 administrative restart is required. Sixty seconds online resets this budget.
+An explicit restart or a successful planned restart of a dependent service
+does not consume a crash attempt. Failed starts still count. Init queues an
+initial MFS readiness request before starting storage consumers. When it
+succeeds, init polls the identity store before launching those consumers.
 Service initialization reports online before waiting for its first client, so
 recovery cannot deadlock on readiness. Shell can operate with storage/database
 unavailable. `service list`, `service status NAME`, `service stop NAME` and
@@ -220,6 +243,15 @@ other tasks. Mica, SSH and GUI use endpoint IPC and never receive raw device,
 MMIO, block or IRQ capabilities.
 
 ## IPC and capabilities
+
+Every task has one current reply target. Servers polling multiple endpoints
+finish that reply before receiving another call. Init drains up to eight calls
+per endpoint per pass. Windowd and netd service active peers without waiting for
+an empty endpoint. The new nonblocking receive and monotonic sleep operations
+are described in the [ABI](abi.md#asynchronous-ipc-and-service-recovery).
+A blocked task entering termination cannot be parked again by a concurrent
+receive, notification wait or sleep. Queued capability-transfer failures
+complete the sending task with its error.
 
 Messages have six words and four caps. The high four flag bits carry the move
 mask; move/copy pre-validates all destination slots and rights and uses stable
@@ -285,7 +317,10 @@ file and not a SQLite-compatible client/storage contract.
 
 ## Storage and failure isolation
 
-MFS1 runs as an EL0 FileService over the EL0 block service. Block DMA uses its
+MFS1 runs as an EL0 FileService over the EL0 block service. A 4 KiB page
+uses one VirtIO data request for eight contiguous sectors. Commands poll for
+an early completion before blocking on an interrupt with a deadline. Hardware
+flushes remain separate durability barriers. Block DMA uses its
 own shared frame; MFS/Shell payloads and SSH filesystem payloads use distinct
 frames, preventing a DMA write from corrupting script/SSH data. Runtime frames,
 memory pools and mappings are reclaimed on normal exit, fault and kill. A
@@ -337,6 +372,32 @@ round-robin progress, independent ASIDs, cap revoke/TLBI and target-level EL0
 fault termination. It does not generalize to arbitrary CPU counts, hotplug,
 long-term load fairness or dynamic linking.
 
+CPU 1 starts init. When CPU 0 joins it enters its own unused idle task.
+The architecture's first-entry trampoline constructs a fresh stack and only
+loads startup arguments. By then init may already be runnable with a saved
+stack, program counter, general registers and floating-point state. The normal
+preemption path restores that context in full. The RISC-V test profile delays
+CPU 0 until it observes this exact preemption, then requires desktop readiness,
+a working shell and a clean shutdown. The RISC-V entry path also masks
+supervisor interrupts before writing `sepc` and restores them with `sret`.
+The regression kernel makes a software interrupt pending between these two
+operations.
+
+Each idle task yields to the kernel. With no runnable work the scheduler
+releases its lock and waits for an interrupt using WFI on AArch64 and RISC-V
+or HLT on x86_64. The idle path checks deadlines even when an interrupt
+arrives in kernel mode. Boot coordination still uses WFE/SEV on AArch64.
+[QEMU's parallel AArch64 translator](https://github.com/qemu/qemu/blob/v10.0.2/target/arm/tcg/translate-a64.c#L1799-L1816)
+skips the WFE helper, whereas [WFI can halt an idle vCPU](https://github.com/qemu/qemu/blob/v10.0.2/target/arm/tcg/op_helper.c#L345-L382).
+The Q35 TCG profile programs a 5 ms local APIC period.
+Its count uses the [virtual clock and inclusive period](https://github.com/qemu/qemu/blob/v10.0.2/hw/intc/apic_common.c#L144-L164)
+and the [APIC divide register](https://github.com/qemu/qemu/blob/v10.0.2/hw/intc/apic.c#L978-L984).
+This timing is specific to the emulated target.
+
+Idle init, netd and windowd wait for either a queued call or their next poll
+deadline. The scheduler wakes an IPC waiter as part of queueing a synchronous
+request. Timed user sleeps keep their original deadline.
+
 ### AArch64 FP/Advanced SIMD context
 
 The boot assembly enables AArch64 FP/Advanced SIMD on both boot CPUs by setting
@@ -359,64 +420,45 @@ unified smoke marker was:
 [sched] fp-simd context-isolation=true tasks=2 context-switches=20 checks=[603697,686002] mismatches=[0,0] q-regs=q0-q31 fpcr-fpsr=true signatures=[0x11,0x22]
 ```
 
-The marker is from the retained AArch64 run. The `make test` log contains
-`81/81` built-in host suites; the separate shell-parser run is `6/6`, for
-`87/87` combined recorded host checks. The evidence is from
-`target/unified-mfs1-resilience-final.log`; the corresponding `make fsck`
-result is in `target/unified-mfs1-resilience-fsck.log`. The architecture-specific
-full `make test` matrices remain `validation in progress`.
+The marker is from a retained AArch64 run in
+`target/unified-mfs1-resilience-final.log`. Boot checks wait for both spinners
+to run across the two CPUs before terminating them independently. While the
+small counter and isolation probes finish, init sleeps between status checks.
+Each boot probe has a ten-second limit and must return the expected status.
 
 ## GUI profile
 
 When VirtIO-GPU/input is present, windowd creates a 1024×768 XRGB8888
 FrameRegion and submits scanout through the bounded GUI path. GUI protocol 6
 uses a 64 KiB command FrameRegion, a 4 KiB event Frame, `script::EVENT_GUI` and
-an identity-bound endpoint per Mica client. ThreadLaunchV1 remains compatible;
+an identity-bound endpoint per Mica client. Masked notification waits separate
+the GUI event consumer from the shell waiting for script completion. A script
+that exits without sending its final notification is covered by init's exit
+signal when it reaps the session. ThreadLaunchV1 remains compatible;
 ThreadLaunchV2 atomically installs the three GUI entries. Windowd validates and
 atomically replaces Present display lists; validated damage rectangles bound
 redraws at up to 60 Hz. Dirty-region culling skips non-intersecting windows,
 display lists, icons and taskbar work; overlapping damage is merged and local
 `DesktopVisual` windows are redrawn for drag/resize/focus/Terminal updates
 without default full redraw. Display-list command/text/glyph work is culled,
-input is batched at 16 events, and the glyph cache is 2-way set-associative.
-Files and Monitor block on event IPC and report `wait=event-blocked` rather than
-spinning on `yield`.
-It loads Unifont from MFS with an ASCII/replacement fallback.
+windowd polls up to 16 events per pass, and the glyph cache is 2-way set-associative.
+Keyboard and tablet completions are on separate VirtIO queues without a shared
+timestamp. The kernel snapshots both completion counters. It applies pending
+tablet events first so a same-batch click can set focus before a shortcut.
+New events join the next snapshot, preventing a continuously moving pointer
+from starving a keyboard batch.
+Files and Monitor block on event IPC. Windowd reads directory entries and
+bounded previews using its existing filesystem grant. The monitor returns
+system counters to the compositor once per visible sampling interval.
 
-There are three built-in windows and eight dynamic Mica windows (desktop
-capacity 11). The desktop launcher is a fixed init-owned registry of five
-icons: Terminal, Files, Monitor, Reader and Editor. Built-in icon clicks focus
-or restore the existing client; Reader and Editor send only an application id
-over capability slot 84 (`GUI_LAUNCH_ENDPOINT`). Init maps those ids to the
-bundled script path, manifest and entry policy, and windowd deduplicates active
-or pending launches. Dynamic registration carries the same application id in
-word 3 for ownership binding. The `Icon` display-list command remains drawing
-only and cannot register an application. `require("gui")` gives a Mica file a single retained window with
-label/button/text-input/checkbox/list/scroll/layout/spacer/canvas widgets; the
-script receives no framebuffer, GPU/BAR, input, DMA or IRQ capability. Terminal
-supports the tested keyboard/editing and command subset; Files and Monitor
-remain fixed-window business clients.
-
-The retained AArch64 GUI gate passed. Its `make test` log contains `81/81`
-built-in host suites; a separate shell-parser run contributes `6/6`, for
-`87/87` combined recorded host checks. The exact AArch64 and RISC-V `make test`
-matrices remain `validation in progress`.
-plus dynamic registration/Present, Unicode, resize/maximize/restore/minimize,
-taskbar, close, endpoint reclaim and slot reuse. Unicode accumulators
-`4/78/1250/20013` were delivered/rendered. The current GUI markers include
-partial Present `rect=1024x720+0,48`, pending-event batch `16`, renderer
-`damage-merge=true local-window-damage=true command-cull=true glyph-cache=2way
-input-batch=16`, and VirtIO-net `rx-buffers=2`. Geometry checks reported max `962`, resize/restore
-`418`, minimized `0`, taskbar `121`, with stable client crop `9014e4dd`.
-Endpoint 1 registered/presented/reclaimed twice and was reused; endpoint 0 was
-reclaimed. The second and third sessions used the persistent serial shell while
-the first remained on SSH, proving GUI-session concurrency. Final acceptance
-evidence is in `target/unified-mfs1-resilience-final.log` and
-`target/unified-mfs1-resilience-fsck.log`; browser-specific fixture evidence remains in
-the GUI/network logs listed by the runbook.
-OrbStack QEMU TCG is functional/regression and work-reduction evidence only;
-this gate is not a native-hardware performance benchmark and reports no
-percentage speedup.
+The work area fits between a 30-pixel top strip and the 80-pixel Dock reserve.
+Windowd draws a procedurally generated landscape, antialiased ASCII glyphs,
+Unifont text and controls. The three resident windows and eight dynamic Mica
+clients with up to four windows each share a maximum of 35 slots. Each
+client has isolated display lists, event storage and a notification.
+Cross-window widget references are rejected. The five fixed launcher IDs map
+to Terminal, Files, Monitor, Reader and Editor. Init resolves the two script
+IDs and their policies. See [desktop contracts and tests](gui.md).
 
 The MFS P0 contract preserves the dirty mutation order when `fsync` returns
 `Err`; retry replays that order. `WriteAtomic` performs one `replace_file`

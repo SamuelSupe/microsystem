@@ -52,8 +52,13 @@ tables with `kind`, `message`, `operation` and numeric `code` fields.
 | wall time | 10 s by default; 5 s for REPL | `VmError::Timeout` |
 | cooperative yield | every 4,096 instructions | `Host::yield_now` |
 
-The collector marks reachable closures and table graphs, sweeps unreachable
-closures, then recomputes reachable string/bytes/table storage. `pcall` catches
+The VM charges copied values, captured environments and host roots to a
+conservative running bound. At a cooperative yield or when the bound exceeds
+the quota it recomputes reachable string, byte and table storage before
+executing the next instruction. A high estimate alone cannot fail a program.
+Collection runs between complete instructions so all returned values are
+rooted together. Active closure handles, captured values and registered GUI
+callbacks survive the sweep. `pcall` catches
 script/runtime errors, but instruction, timeout, interrupt, stack, call-depth
 and heap failures remain VM outcomes. A file session has an 8 KiB argument ring,
 a 32 KiB output/broker ring and a 16-page (64 KiB) per-process session region at
@@ -107,11 +112,27 @@ following capabilities are passed to the Mica task:
 | Capability | Rights in Mica | Purpose |
 | --- | --- | --- |
 | session region | `READ|WRITE|MAP|GRANT` | session header and broker rings |
-| notification | `READ|WRITE` | REPL/input completion |
+| notification | `READ|WRITE` | GUI events, REPL input/output and script completion |
 | filesystem endpoint | `WRITE` | file broker |
 | network endpoint | `WRITE` | netd broker |
 | random source | `READ` | `random.*` and TLS RNG |
 | system info (optional) | `READ` | `sys.stats` only when allowed |
+
+A file/eval session signals `EVENT_COMPLETE` (bit 0). A REPL uses the same
+bit for input. The REPL interpreter waits only for input and the launcher
+waits for output or exit. While waiting, the serial launcher checks for Ctrl+C
+every 20 ms. The console queues ordinary input for the interpreter or the
+next shell command, including bytes pasted while a script is running. The SSH
+launcher checks the connection every 50 ms. Init signals `EVENT_EXIT` when reaping a script, including a forced termination.
+The launcher obtains the final status from the process service.
+
+`time.sleep(milliseconds)` accepts 0–60000 ms. It blocks on the kernel timer
+and checks for a REPL interrupt at most every 20 ms of requested sleep, subject
+to scheduling. The VM passes the absolute deadline of the current evaluation
+to the host. The wait ends at that deadline even if the requested duration is
+longer. A timeout or interruption ends that evaluation and leaves the REPL
+available for the next expression. Module execution is limited to the lesser
+of two seconds and the remaining time of the caller.
 
 The desktop Reader entry is fixed in init: its bundled path, manifest and
 launcher policy contain `gui.window`, `net.browse` and `fs.write:/data`. A GUI
@@ -240,6 +261,11 @@ only transient broker storage. HTTPS response data is buffered (about 1 MiB by
 default; TLS record accounting permits a small header/record allowance), so it
 is not a streaming API.
 
+The TLS fixture boots from copies of the kernel and disk. The temporary
+root bundle goes into the copied filesystem and its expected digest goes
+into the copied kernel. On x86_64 GRUB also builds the test ISO in that
+isolated directory.
+
 The complete TLS fixture gate observed a trusted TLS 1.3 response body
 `mica-https-ok` and rejected `unknown-ca`, `expired`, `not-yet-valid` and
 `hostname-mismatch`. `net.browse` uses this same TLS roots/time/hostname
@@ -304,41 +330,24 @@ focus, configure, expose and close. Unifont is loaded from
 ASCII/replacement fallback. The cache is 2-way set-associative; Mica never receives framebuffer/GPU/input/DMA/BAR/IRQ
 capabilities.
 
-Windowd merges overlapping damage, culls clean display-list command/text/glyph
-work, and redraws only local `DesktopVisual` windows for drag, resize, focus and
-Terminal updates. Input is batched at 16 events. These renderer changes leave
-the GUI ABI, permissions and endpoint protocol unchanged; OrbStack QEMU TCG is
-functional/regression evidence rather than a native performance benchmark.
+Windowd merges overlapping damage and skips unrelated windows, commands and
+glyphs. It handles up to 16 input events per pass. The GUI host consumes a
+published event from the shared ring and releases its slot directly. A key
+or pointer event therefore needs no acknowledgement round trip.
 
-The final unified Terminal gate passed registration, Present, Unicode input,
-resize/maximize/restore/minimize/taskbar, close, endpoint reclamation and slot
-reuse. Unicode accumulators `4`, `78`, `1250` and `20013` were delivered and
-rendered. Authoritative QMP CRCs were desktop `b1998cf3`, Mica-pre `7d6a4f44`,
-button `e8128290`, ASCII `9f1f4603`, Unicode `60f7c6f6`, resize/restore
-`957bdb75`, max `524aacc7`, minimized `083b1435`, taskbar `c9110363`,
-second-pre `cca2e7d6`, second-button `40858a7f`, second-text `a445076b`,
-after-close/reuse `35366f14` and stable client `9014e4dd`. Geometry checks
-reported max `962`, resize/restore `418`, minimized `0`, taskbar `121`, and
-active title color `#1e3b63`. Endpoint 1 registered/presented/reclaimed twice
-and was reused; endpoint 0 was reclaimed. The second and third sessions were
-launched through persistent serial while the first stayed on SSH; this proves
-GUI-session concurrency, not SSH concurrency. Evidence is in
-`target/unified-browser-public-internet-final.log`, `target/unified-browser-public-internet-fsck.log`
-and `target/gui-qemu.qmp.jsonl`.
-The renderer marker is `damage-merge=true local-window-damage=true
-command-cull=true glyph-cache=2way input-batch=16`, and the bounded partial
-Present rectangle is `1024x720+0,48`.
-
-The dedicated desktop Editor-icon gate also passed. It used application id 5,
-observed init acceptance, endpoint registration and Present, suppressed a
-duplicate click, restored the minimized window without another session, then
-closed/reclaimed it. A second click registered, presented and reclaimed a new
-session. Unified icon JSON reported launches=2, registrations=2, Presents=2
-and reclaims=2. Refresh-run icon CRCs were `5cb170eb`, `74eebaaa`,
-`05025d7a` and `f686e259` for pre, active, restored and restart; filesystem
-read plus Present proved loading.
+The [GUI gate](gui.md#acceptance-evidence) keeps a Counter running through
+SSH while serial launches and closes other sessions. It compares decoded
+client pixels, checks each successful exit and verifies endpoint reuse.
+The Editor launcher test also checks duplicate clicks, restoration of a
+minimized window and a fresh launch after close. Per-run checksums and damage
+geometry are recorded in `target/gui-qemu.qmp.jsonl`.
 
 ## Mica Reader example
+
+Navigation and redirects bind both return values from `resolve_reference`.
+The link path passes `false` for cross-origin navigation and displays the
+returned error without issuing another request. The redirect path passes
+`true` and remains subject to the HTTP broker's policy.
 
 The MFS1 example `/.system/examples/mica/browser.mica` is a small, deliberately
 restricted document reader built entirely with the Mica GUI and HTTP modules:
@@ -404,9 +413,10 @@ browser evidence is in `target/unified-browser-public-internet-final.log`,
 and `target/mica-dns-fixture.log`.
 Those recorded runs predate automatic redirects and the Save control; they do
 not validate either behavior.
-The public capture [`target/browser-internet-reader-imagebound-final.png`](../target/browser-internet-reader-imagebound-final.png)
+The historical capture `target/browser-internet-reader-imagebound-final.png`
 shows `https://example.com/` with `HTTP 200 — https://example.com` and
-`# Example Domain`.
+`# Example Domain`. The [current Reader capture](assets/microsystem-reader.png)
+shows a local Chinese guide used to verify link navigation and return.
 
 ## Mica Editor example
 

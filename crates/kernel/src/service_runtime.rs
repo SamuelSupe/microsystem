@@ -319,7 +319,12 @@ enum ThreadState {
     },
     WaitingNotification {
         object: u32,
+        mask: u64,
         deadline: u64,
+    },
+    Sleeping {
+        deadline: u64,
+        wake_on_ipc: bool,
     },
     Terminating {
         cpu: usize,
@@ -608,14 +613,46 @@ pub fn run() -> ! {
     arch::shutdown(false)
 }
 
+// Hold the lock from observing a preemption until dispatch. Only the
+// RISC-V regression kernel delays CPU 0 to reproduce this startup race.
+#[cfg(feature = "late-join-test")]
+fn wait_for_preempted_init() -> StateGuard {
+    let deadline = arch::clock_nanos().saturating_add(2_000_000_000);
+    loop {
+        let guard = lock_state();
+        let state = unsafe { &*STATE.0.get() };
+        if matches!(state.threads[0], ThreadState::Runnable)
+            && state.contexts[0].sp_el0 != STACK_TOP
+        {
+            crate::kprintln!(
+                "[sched] late join with preempted init sp={:#x}",
+                state.contexts[0].sp_el0
+            );
+            return guard;
+        }
+        if arch::clock_nanos() >= deadline {
+            crate::kprintln!("[sched] late join missed preempted init");
+            arch::shutdown(false);
+        }
+        drop(guard);
+        core::hint::spin_loop();
+    }
+}
+
 pub fn join_primary() -> ! {
     while ACTIVE_CPUS.load(Ordering::Acquire) & (1 << 1) == 0 {
         arch::wait_for_event();
     }
     let starts = unsafe { &*STARTS.0.get() };
+    #[cfg(not(feature = "late-join-test"))]
     let guard = lock_state();
+    #[cfg(feature = "late-join-test")]
+    let guard = wait_for_preempted_init();
     let state = unsafe { &mut *STATE.0.get() };
-    let task = next_runnable(state, IDLE_START, 0).unwrap_or_else(|| idle_task(0));
+    // enter_service builds a fresh user stack and only passes startup args.
+    // CPU 1 may already have preempted init or another service. Enter our
+    // untouched idle task first so only preempt::load resumes saved contexts.
+    let task = idle_task(0);
     set_running(state, 0, task);
     let context = state.contexts[task];
     ACTIVE_CPUS.fetch_or(1, Ordering::Release);
@@ -631,22 +668,56 @@ pub fn handle_yield(frame: &mut ExceptionFrame) -> Option<u64> {
         return None;
     }
     let _guard = lock_state();
-    wake_notifications();
+    wake_notifications(None);
+    if is_idle_task(current_task(unsafe { &*STATE.0.get() })) {
+        // A timer can wake a halted core while it is still in the kernel,
+        // where the ordinary user preemption path is intentionally skipped.
+        expire_deadlines();
+        let cpu = current_cpu();
+        let state = unsafe { &*STATE.0.get() };
+        if next_other_runnable(state, state.current[cpu], cpu).is_none() {
+            drop(_guard);
+            #[cfg(target_arch = "riscv64")]
+            arch::wait_for_event();
+            #[cfg(any(target_arch = "aarch64", target_arch = "x86_64"))]
+            arch::idle_until_interrupt();
+            frame.registers[0] = Status::Ok as i64 as u64;
+            return Some(0);
+        }
+    }
     switch(frame);
     Some(2)
 }
 
+// A remote stop may race the transition into a blocking syscall. Under the
+// scheduler lock, finish the stop before a wait state can overwrite it.
+fn switch_if_terminating(frame: &mut ExceptionFrame) -> bool {
+    let state = unsafe { &*STATE.0.get() };
+    let cpu = current_cpu();
+    if matches!(state.threads[state.current[cpu]], ThreadState::Terminating { cpu: owner, .. } if owner == cpu)
+    {
+        switch(frame);
+        true
+    } else {
+        false
+    }
+}
+
 pub fn handle_ipc(frame: &mut ExceptionFrame, syscall: u64) -> Option<u64> {
-    if !active_on_current_cpu() || !matches!(syscall, 2..=4 | 32 | 33) {
+    if !active_on_current_cpu() || !matches!(syscall, 2..=4 | 32 | 33 | 46) {
         return None;
     }
     if matches!(syscall, 2 | 32) {
         IPC_CALLS.fetch_add(1, Ordering::Relaxed);
     }
     let _guard = lock_state();
+    if switch_if_terminating(frame) {
+        return Some(2);
+    }
     Some(match syscall {
         2 => call(frame),
-        3 => receive(frame),
+        3 => receive(frame, false),
+        46 => receive(frame, true),
         4 => reply_receive(frame),
         32 => try_call(frame),
         33 => poll_reply(frame),
@@ -828,13 +899,60 @@ pub fn handle_frame_mapping(frame: &mut ExceptionFrame, syscall: u64) -> Option<
     Some(0)
 }
 
+pub fn sleep_until(frame: &mut ExceptionFrame) -> u64 {
+    if !active_on_current_cpu() {
+        return fail(frame, Status::NotSupported);
+    }
+    let _guard = lock_state();
+    if switch_if_terminating(frame) {
+        return 2;
+    }
+    let deadline = frame.registers[0];
+    let wake_on_ipc = match frame.registers[1] {
+        0 => false,
+        microsystem_abi::SLEEP_WAKE_ON_IPC => true,
+        _ => return fail(frame, Status::Invalid),
+    };
+    let cpu = current_cpu();
+    let state = unsafe { &mut *STATE.0.get() };
+    let task = state.current[cpu];
+    // Inspect pending calls under the same scheduler lock that parks the
+    // server. A sender can arrive between its last TryRecv and this syscall.
+    if deadline <= arch::clock_nanos()
+        || (wake_on_ipc
+            && state
+                .endpoints
+                .iter()
+                .zip(ENDPOINT_OWNERS)
+                .any(|(endpoint, owner)| owner == task && endpoint.pending.is_some()))
+    {
+        frame.registers[0] = 0;
+        return 0;
+    }
+    let Some(next) = next_other_runnable(state, task, cpu) else {
+        return fail(frame, Status::Busy);
+    };
+    preempt::save(&mut state.contexts[task], frame);
+    state.threads[task] = ThreadState::Sleeping {
+        deadline,
+        wake_on_ipc,
+    };
+    set_running(state, cpu, next);
+    preempt::load(&state.contexts[next], frame);
+    record_switch(cpu);
+    2
+}
+
 pub fn handle_notification(frame: &mut ExceptionFrame, syscall: u64) -> Option<u64> {
-    if !active_on_current_cpu() || !matches!(syscall, 5 | 23 | 34) {
+    if !active_on_current_cpu() || !matches!(syscall, 5 | 23 | 34 | 48) {
         return None;
     }
     let _guard = lock_state();
+    if switch_if_terminating(frame) {
+        return Some(2);
+    }
     let task = current_task(unsafe { &*STATE.0.get() });
-    let required = if matches!(syscall, 5 | 34) {
+    let required = if syscall != 23 {
         Rights::READ
     } else {
         Rights::WRITE
@@ -866,11 +984,19 @@ pub fn handle_notification(frame: &mut ExceptionFrame, syscall: u64) -> Option<u
         frame.registers[0] = Status::AccessDenied as i64 as u64;
         return Some(0);
     }
-    if syscall == 5 && deadline_elapsed(frame.registers[1]) {
+    let mask = if syscall == 48 {
+        if frame.registers[2] == 0 {
+            return Some(fail(frame, Status::Invalid));
+        }
+        frame.registers[2]
+    } else {
+        u64::MAX
+    };
+    if syscall != 34 && deadline_elapsed(frame.registers[1]) {
         frame.registers[0] = Status::TimedOut as i64 as u64;
         return Some(0);
     }
-    let Some(bits) = take_notification_bits(notification.object) else {
+    let Some(bits) = take_notification_bits(notification.object, mask) else {
         frame.registers[0] = Status::BadCapability as i64 as u64;
         return Some(0);
     };
@@ -893,6 +1019,7 @@ pub fn handle_notification(frame: &mut ExceptionFrame, syscall: u64) -> Option<u
     preempt::save(&mut state.contexts[task], frame);
     state.threads[task] = ThreadState::WaitingNotification {
         object: notification.object,
+        mask,
         deadline: frame.registers[1],
     };
     set_running(state, cpu, next);
@@ -1157,6 +1284,7 @@ pub fn handle_system_stats(frame: &mut ExceptionFrame, syscall: u64) -> Option<u
             | ThreadState::Receiving { .. }
             | ThreadState::WaitingReply { .. }
             | ThreadState::WaitingNotification { .. }
+            | ThreadState::Sleeping { .. }
             | ThreadState::Terminating { .. } => blocked += 1,
             ThreadState::Exited => {}
         }
@@ -1457,7 +1585,7 @@ pub fn on_timer(frame: &mut ExceptionFrame) {
         return;
     }
     let _guard = lock_state();
-    wake_notifications();
+    wake_notifications(None);
     expire_deadlines();
     switch(frame);
 }
@@ -1467,7 +1595,7 @@ pub fn on_reschedule(frame: &mut ExceptionFrame) {
         return;
     }
     let _guard = lock_state();
-    wake_notifications();
+    wake_notifications(None);
     RESCHEDULE_WAKEUPS.fetch_add(1, Ordering::Relaxed);
     switch(frame);
 }
@@ -1820,7 +1948,7 @@ fn start_thread_locked(
         }
         #[cfg(target_arch = "x86_64")]
         if install.is_ok() {
-            install = prepare_x86_application_entry(task, &mut state.contexts[task]);
+            install = prepare_x86_stack_arguments(task, &mut state.contexts[task]);
         }
         if let Err(status) = install {
             tables[task] = CapabilityTable::new();
@@ -1840,6 +1968,14 @@ fn start_thread_locked(
             reclaimed_mappings: 0,
         };
     }
+    #[cfg(target_arch = "x86_64")]
+    {
+        // Fresh SysV entries receive argument four in rcx. The saved syscall
+        // layout uses r10 for it. Move it after spilling stack arguments,
+        // for resident services (including devmgr's reuse flag) and apps.
+        let registers = &mut state.contexts[task].registers;
+        registers[7] = mem::take(&mut registers[3]);
+    }
     state.threads[task] = ThreadState::Runnable;
     let pid = (task + 1) as u64;
     drop(guard);
@@ -1850,31 +1986,16 @@ fn start_thread_locked(
 }
 
 #[cfg(target_arch = "x86_64")]
-fn prepare_x86_application_entry(task: usize, context: &mut Context) -> Result<(), Status> {
-    // ExceptionFrame keeps syscall arguments contiguous through r10, while a
-    // fresh SysV function expects its fourth argument in rcx and the rest on
-    // a callee-aligned stack.
-    let arguments = [
-        context.registers[0],
-        context.registers[1],
-        context.registers[2],
-        context.registers[3],
-        context.registers[4],
-        context.registers[5],
+fn prepare_x86_stack_arguments(task: usize, context: &mut Context) -> Result<(), Status> {
+    let memory = task_memory_mut(task).ok_or(Status::Fault)?;
+    // A zero return address and a trailing pad preserve SysV callee alignment.
+    let stack_words = [
+        0,
         context.registers[6],
         context.registers[7],
         context.registers[8],
         context.registers[9],
         context.registers[10],
-    ];
-    let memory = task_memory_mut(task).ok_or(Status::Fault)?;
-    let stack_words = [
-        0,
-        arguments[6],
-        arguments[7],
-        arguments[8],
-        arguments[9],
-        arguments[10],
         0,
     ];
     let stack_start = STACK_BYTES - stack_words.len() * mem::size_of::<u64>();
@@ -1882,10 +2003,7 @@ fn prepare_x86_application_entry(task: usize, context: &mut Context) -> Result<(
         let offset = stack_start + index * mem::size_of::<u64>();
         memory.stack[offset..offset + mem::size_of::<u64>()].copy_from_slice(&word.to_ne_bytes());
     }
-    context.registers[3] = 0;
-    context.registers[6] = 0;
-    context.registers[7] = arguments[3];
-    context.registers[8..11].fill(0);
+    context.registers[6..11].fill(0);
     context.sp_el0 = STACK_TOP - (stack_words.len() * mem::size_of::<u64>()) as u64;
     Ok(())
 }
@@ -2471,8 +2589,15 @@ fn call(frame: &mut ExceptionFrame) -> u64 {
     if waiting_buffer.is_none() && state.endpoints[endpoint_index].pending.is_some() {
         return fail(frame, Status::Busy);
     }
-    let Some(next) = waiting_buffer
-        .map(|_| server)
+    let wake_server = matches!(
+        state.threads[server],
+        ThreadState::Sleeping {
+            wake_on_ipc: true,
+            ..
+        }
+    );
+    let Some(next) = (waiting_buffer.is_some() || wake_server)
+        .then_some(server)
         .or_else(|| next_other_runnable(state, caller, cpu))
     else {
         return fail(frame, Status::Busy);
@@ -2508,6 +2633,10 @@ fn call(frame: &mut ExceptionFrame) -> u64 {
             deadline,
         };
         state.endpoints[endpoint_index].pending = Some(caller);
+        if wake_server {
+            // The server still chooses the endpoint and accepts the message.
+            state.contexts[server].registers[0] = Status::Ok as i64 as u64;
+        }
     }
     set_running(state, cpu, next);
     preempt::load(&state.contexts[next], frame);
@@ -2584,7 +2713,7 @@ fn poll_reply(frame: &mut ExceptionFrame) -> u64 {
     }
 }
 
-fn receive(frame: &mut ExceptionFrame) -> u64 {
+fn receive(frame: &mut ExceptionFrame, nonblocking: bool) -> u64 {
     let state = unsafe { &*STATE.0.get() };
     let endpoint = match resolve_endpoint(
         current_task(state),
@@ -2595,8 +2724,13 @@ fn receive(frame: &mut ExceptionFrame) -> u64 {
         Err(status) => return fail(frame, status),
     };
     let buffer = frame.registers[1];
-    let deadline = frame.registers[2];
-    receive_after_reply(frame, endpoint, buffer, deadline, None)
+    // Reply ownership belongs to the server task, not to each endpoint.
+    // Receiving twice would strand the first caller or send it the wrong reply.
+    if state.reply_to[current_task(state)].is_some() {
+        return fail(frame, Status::Invalid);
+    }
+    let deadline = if nonblocking { 0 } else { frame.registers[2] };
+    receive_after_reply(frame, endpoint, buffer, deadline, None, nonblocking)
 }
 
 fn reply_receive(frame: &mut ExceptionFrame) -> u64 {
@@ -2627,7 +2761,7 @@ fn reply_receive(frame: &mut ExceptionFrame) -> u64 {
                 let _ = delete_capability(server, reply.caps[index]);
             }
         }
-        return receive_after_reply(frame, endpoint, buffer, deadline, None);
+        return receive_after_reply(frame, endpoint, buffer, deadline, None, false);
     };
     if state.async_replies[caller].waiting_for(server as u32) {
         if reply.caps != [CapHandle::INVALID; MESSAGE_CAPS]
@@ -2638,9 +2772,16 @@ fn reply_receive(frame: &mut ExceptionFrame) -> u64 {
             let _ = state.async_replies[caller].complete(server as u32, reply);
         }
         state.reply_to[server] = None;
-        return receive_after_reply(frame, endpoint, buffer, deadline, None);
+        return receive_after_reply(frame, endpoint, buffer, deadline, None, false);
     }
-    receive_after_reply(frame, endpoint, buffer, deadline, Some((caller, reply)))
+    receive_after_reply(
+        frame,
+        endpoint,
+        buffer,
+        deadline,
+        Some((caller, reply)),
+        false,
+    )
 }
 
 fn receive_after_reply(
@@ -2649,6 +2790,7 @@ fn receive_after_reply(
     buffer: u64,
     deadline: u64,
     reply: Option<(usize, Message)>,
+    nonblocking: bool,
 ) -> u64 {
     let cpu = current_cpu();
     let state = unsafe { &mut *STATE.0.get() };
@@ -2703,29 +2845,34 @@ fn receive_after_reply(
         return fail(frame, Status::Fault);
     }
 
-    let pending = state.endpoints[endpoint_index].pending;
-    if let Some(caller) = pending {
-        let request = state.requests[caller];
+    let pending = state.endpoints[endpoint_index].pending.and_then(|caller| {
         let ThreadState::Sending {
             reply_buffer,
             deadline,
-            ..
+            endpoint: queued,
         } = state.threads[caller]
         else {
-            if let Some((_, transfer)) = reply_transfer {
-                transfer.rollback();
-            }
-            return fail(frame, Status::Invalid);
+            state.endpoints[endpoint_index].pending = None;
+            return None;
         };
-        let request_transfer = match stage_cap_transfer(caller, server, request) {
-            Ok(transfer) => transfer,
+        if queued != endpoint {
+            state.endpoints[endpoint_index].pending = None;
+            return None;
+        }
+        match stage_cap_transfer(caller, server, state.requests[caller]) {
+            Ok(transfer) => Some((caller, reply_buffer, deadline, transfer)),
             Err(status) => {
-                if let Some((_, transfer)) = reply_transfer {
-                    transfer.rollback();
-                }
-                return fail(frame, status);
+                // Match direct delivery: the sender owns the transfer error.
+                // The receiver still owes its previous reply and can wait for
+                // the next valid message on this endpoint.
+                state.endpoints[endpoint_index].pending = None;
+                state.threads[caller] = ThreadState::Runnable;
+                state.contexts[caller].registers[0] = status as i64 as u64;
+                None
             }
-        };
+        }
+    });
+    if let Some((caller, reply_buffer, deadline, request_transfer)) = pending {
         if let Some((reply_buffer, transfer)) = reply_transfer {
             if !write_message(transfer.receiver, reply_buffer, &transfer.message) {
                 transfer.rollback();
@@ -2759,6 +2906,9 @@ fn receive_after_reply(
         return 0;
     }
 
+    if nonblocking {
+        return fail(frame, Status::Busy);
+    }
     let Some(next) = reply
         .map(|(caller, _)| caller)
         .or_else(|| next_other_runnable(state, server, cpu))
@@ -4019,7 +4169,7 @@ fn notification_slot(object: u32) -> Option<usize> {
 fn signal_notification(object: u32, bits: u64) -> Option<bool> {
     let slot = notification_slot(object)?;
     NOTIFICATION_BITS[slot].fetch_or(bits, Ordering::AcqRel);
-    let woke = wake_notification_object(object);
+    let woke = wake_notifications(Some(object));
     if woke {
         arch::send_reschedule(0);
         arch::send_reschedule(1);
@@ -4028,11 +4178,17 @@ fn signal_notification(object: u32, bits: u64) -> Option<bool> {
     Some(woke)
 }
 
-fn take_notification_bits(object: u32) -> Option<u64> {
-    if object == DEVICE_NOTIFICATION_OBJECT {
-        return Some(DEVICE_NOTIFICATION.swap(0, Ordering::AcqRel));
+fn take_notification_bits(object: u32, mask: u64) -> Option<u64> {
+    let pending = if object == DEVICE_NOTIFICATION_OBJECT {
+        &DEVICE_NOTIFICATION
+    } else {
+        &NOTIFICATION_BITS[notification_slot(object)?]
+    };
+    if pending.load(Ordering::Acquire) & mask == 0 {
+        return Some(0);
     }
-    notification_slot(object).map(|slot| NOTIFICATION_BITS[slot].swap(0, Ordering::AcqRel))
+    // Interrupts may publish device bits concurrently with the scheduler.
+    Some(pending.fetch_and(!mask, Ordering::AcqRel) & mask)
 }
 
 fn allocate_runtime_frame(pool_object: u32) -> Result<u32, Status> {
@@ -4404,7 +4560,8 @@ fn expire_deadlines() {
             ThreadState::Sending { deadline, .. }
             | ThreadState::Receiving { deadline, .. }
             | ThreadState::WaitingReply { deadline, .. }
-            | ThreadState::WaitingNotification { deadline, .. } => deadline,
+            | ThreadState::WaitingNotification { deadline, .. }
+            | ThreadState::Sleeping { deadline, .. } => deadline,
         };
         if deadline == 0 || deadline > now {
             continue;
@@ -4422,7 +4579,11 @@ fn expire_deadlines() {
                     state.reply_to[server] = None;
                 }
             }
-            ThreadState::WaitingNotification { .. } => {}
+            ThreadState::Sleeping { .. } => {
+                state.threads[task] = ThreadState::Runnable;
+                state.contexts[task].registers[0] = Status::Ok as i64 as u64;
+                continue;
+            }
             _ => {}
         }
         state.threads[task] = ThreadState::Runnable;
@@ -4430,38 +4591,26 @@ fn expire_deadlines() {
     }
 }
 
-fn wake_notifications() {
+fn wake_notifications(only: Option<u32>) -> bool {
     let state = unsafe { &mut *STATE.0.get() };
+    let mut woke = false;
     for task in 0..state.threads.len() {
-        let ThreadState::WaitingNotification { object, .. } = state.threads[task] else {
+        let ThreadState::WaitingNotification { object, mask, .. } = state.threads[task] else {
             continue;
         };
-        let Some(bits) = take_notification_bits(object) else {
+        if only.is_some_and(|expected| object != expected) {
+            continue;
+        }
+        let Some(bits) = take_notification_bits(object, mask) else {
             continue;
         };
         if bits != 0 {
             state.threads[task] = ThreadState::Runnable;
             state.contexts[task].registers[0] = bits;
+            woke = true;
         }
     }
-}
-
-fn wake_notification_object(object: u32) -> bool {
-    let state = unsafe { &mut *STATE.0.get() };
-    let Some(task) = state.threads.iter().position(
-        |thread| matches!(thread, ThreadState::WaitingNotification { object: waiting, .. } if *waiting == object),
-    ) else {
-        return false;
-    };
-    let Some(bits) = take_notification_bits(object) else {
-        return false;
-    };
-    if bits == 0 {
-        return false;
-    }
-    state.threads[task] = ThreadState::Runnable;
-    state.contexts[task].registers[0] = bits;
-    true
+    woke
 }
 
 fn deadline_elapsed(deadline: u64) -> bool {

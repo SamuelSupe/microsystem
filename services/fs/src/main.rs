@@ -1238,8 +1238,9 @@ fn receive_with_maintenance(
     request: &mut Message,
 ) -> Result<(), Status> {
     loop {
-        let now = microsystem_user_rt::clock_now()?;
-        let deadline = now.checked_add(1_000_000_000).ok_or(Status::Invalid)?;
+        // ReplyRecv delivers the previous reply even at an expired deadline.
+        // Reusing the absolute deadline prevents a busy inbox starving sync.
+        let deadline = filesystem.writeback_deadline();
         let result = match reply.take() {
             Some(message) => microsystem_user_rt::ipc_reply_recv(
                 boot_cap::FILESYSTEM_ENDPOINT,
@@ -1253,8 +1254,18 @@ fn receive_with_maintenance(
             Ok(()) => return Ok(()),
             Err(Status::TimedOut) => {
                 let now = microsystem_user_rt::clock_now()?;
-                filesystem.poll_writeback(now).map_err(map_error)?;
-                filesystem.collect_once().map_err(map_error)?;
+                match filesystem.poll_writeback(now).and_then(|due| {
+                    if due {
+                        filesystem.collect_once()
+                    } else {
+                        Ok(false)
+                    }
+                }) {
+                    // Keep dirty data available for explicit sync and retry
+                    // on the next tick instead of restarting a full volume.
+                    Ok(_) | Err(Error::NoSpace) => {}
+                    Err(error) => return Err(map_error(error)),
+                }
             }
             Err(status) => return Err(status),
         }

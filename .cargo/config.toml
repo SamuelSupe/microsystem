@@ -1,0 +1,3 @@
+[target.aarch64-unknown-none-softfloat]
+# RustCrypto's auto-detected NEON backend requires an incompatible floating-point ABI.
+rustflags = ['--cfg', 'sha2_backend="soft"']

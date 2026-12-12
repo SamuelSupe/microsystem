@@ -8,7 +8,7 @@ use microsystem_abi::{Message, Status, SystemStats, boot_cap, gui, protocol};
 pub extern "C" fn _start() -> ! {
     let _ = microsystem_user_rt::debug_write(b"[user] monitor service ELF entered EL0\n");
     let mut request = Message::new(protocol::GUI, gui::Operation::CreateWindow as u16);
-    request.words[..4].copy_from_slice(&[704, 48, 280, 360]);
+    request.words[..4].copy_from_slice(&[650, 262, 322, 342]);
     let mut reply = Message::new(protocol::GUI, 0);
     if microsystem_user_rt::ipc_call(boot_cap::GUI_MONITOR_ENDPOINT, &request, &mut reply, 0)
         .is_err()
@@ -38,7 +38,18 @@ fn wait_for_events(endpoint: microsystem_abi::CapHandle) -> ! {
     }
     loop {
         let mut reply = Message::new(request.protocol, request.opcode);
-        reply.words[5] = Status::Ok as i64 as u64;
+        if request.protocol == protocol::GUI
+            && request.opcode == gui::Operation::MonitorSample as u16
+        {
+            let mut stats = SystemStats::default();
+            match microsystem_user_rt::system_stats(boot_cap::SYSTEM_INFO, &mut stats) {
+                Ok(()) if stats.version == 1 => reply.words = gui::MonitorSample::encode(&stats),
+                Ok(()) => reply.words[5] = Status::NotSupported as i64 as u64,
+                Err(status) => reply.words[5] = status as i64 as u64,
+            }
+        } else {
+            reply.words[5] = Status::Ok as i64 as u64;
+        }
         let mut next = Message::new(0, 0);
         if microsystem_user_rt::ipc_reply_recv(endpoint, &reply, &mut next, 0).is_err() {
             microsystem_user_rt::exit(4);

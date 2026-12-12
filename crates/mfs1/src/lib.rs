@@ -2,11 +2,14 @@
 
 extern crate alloc;
 
+use alloc::borrow::Cow;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt;
+pub use microsystem_crc32c::crc32c;
+use microsystem_crc32c::update as crc32c_update;
 
 pub const BLOCK_SIZE: usize = 4096;
 pub const SEGMENT_BLOCKS: u64 = 256;
@@ -378,7 +381,7 @@ enum RecordKind {
 }
 
 #[derive(Clone, Debug)]
-struct Record {
+struct Record<'a> {
     kind: RecordKind,
     txid: u64,
     generation: u64,
@@ -386,7 +389,7 @@ struct Record {
     logical_offset: u64,
     path: String,
     secondary: String,
-    data: Vec<u8>,
+    data: Cow<'a, [u8]>,
 }
 
 pub struct FileSystem<D: BlockDevice> {
@@ -627,16 +630,24 @@ impl<D: BlockDevice> FileSystem<D> {
     }
 
     pub fn put(&mut self, path: &str, data: &[u8]) -> Result<(), Error> {
+        self.put_contents(path, Cow::Borrowed(data))
+    }
+
+    /// Buffers a file, transferring its storage into the transaction.
+    pub fn put_owned(&mut self, path: &str, data: Vec<u8>) -> Result<(), Error> {
+        self.put_contents(path, Cow::Owned(data))
+    }
+
+    fn put_contents(&mut self, path: &str, data: Cow<'_, [u8]>) -> Result<(), Error> {
         let path = normalize(path)?;
         self.require_parent(&path)?;
         if matches!(self.view(&path), Some(NodeView::Directory)) {
             return Err(Error::IsDirectory);
         }
-        let mut contents = Vec::new();
-        contents
-            .try_reserve_exact(data.len())
-            .map_err(|_| Error::NoSpace)?;
-        contents.extend_from_slice(data);
+        let contents = match data {
+            Cow::Borrowed(bytes) => copy_bytes(bytes)?,
+            Cow::Owned(bytes) => bytes,
+        };
         let mut attributes = self
             .attributes(&path)
             .unwrap_or_else(|_| Attributes::new(false, self.timestamp));
@@ -721,7 +732,7 @@ impl<D: BlockDevice> FileSystem<D> {
             attributes.changed = self.timestamp;
         }
         patches.push(Mutation::Attributes(path, attributes));
-        self.commit(&patches)
+        self.commit(&mut patches)
     }
 
     pub fn read(&self, path: &str) -> Result<Vec<u8>, Error> {
@@ -734,12 +745,18 @@ impl<D: BlockDevice> FileSystem<D> {
     }
 
     pub fn read_range(&self, path: &str, offset: usize, maximum: usize) -> Result<Vec<u8>, Error> {
+        copy_bytes(self.read_slice(path, offset, maximum)?)
+    }
+
+    /// Borrows at most `maximum` bytes of the current view. At or past EOF
+    /// this returns an empty slice, just like `read_range`.
+    pub fn read_slice(&self, path: &str, offset: usize, maximum: usize) -> Result<&[u8], Error> {
         let path = normalize(path)?;
         match self.view(&path) {
             Some(NodeView::File(data)) => {
                 let start = offset.min(data.len());
                 let end = start.saturating_add(maximum).min(data.len());
-                copy_bytes(&data[start..end])
+                Ok(&data[start..end])
             }
             Some(NodeView::Directory) => Err(Error::IsDirectory),
             None => Err(Error::NotFound),
@@ -760,21 +777,28 @@ impl<D: BlockDevice> FileSystem<D> {
         if !matches!(self.view(&path), Some(NodeView::Directory)) {
             return Err(Error::NotDirectory);
         }
-        let paths = self.materialized_paths()?;
-        let prefix = if path == "/" {
-            "/".to_string()
-        } else {
-            path.clone() + "/"
-        };
+        let prefix = if path == "/" { path } else { path + "/" };
         let mut result = Vec::new();
-        for candidate in &paths {
-            if candidate == &path || !candidate.starts_with(&prefix) {
-                continue;
-            }
-            let rest = &candidate[prefix.len()..];
-            if !rest.is_empty() && !rest.contains('/') {
+        let mut add = |candidate: &str| -> Result<(), Error> {
+            if let Some(rest) = candidate.strip_prefix(&prefix)
+                && !rest.is_empty()
+                && !rest.contains('/')
+            {
                 result.try_reserve(1).map_err(|_| Error::NoSpace)?;
                 result.push(copy_string(candidate)?);
+            }
+            Ok(())
+        };
+        if self.dirty.is_empty() {
+            for (candidate, _) in self.entries.range(prefix.clone()..) {
+                if !candidate.starts_with(&prefix) {
+                    break;
+                }
+                add(candidate)?;
+            }
+        } else {
+            for candidate in self.materialized_paths()? {
+                add(&candidate)?;
             }
         }
         Ok(result)
@@ -842,8 +866,8 @@ impl<D: BlockDevice> FileSystem<D> {
             };
         };
         let retained = self.dirty.split_off(last + 1);
-        let selected = core::mem::replace(&mut self.dirty, retained);
-        if let Err(error) = self.commit(&selected) {
+        let mut selected = core::mem::replace(&mut self.dirty, retained);
+        if let Err(error) = self.commit(&mut selected) {
             let retained = core::mem::take(&mut self.dirty);
             self.dirty = selected;
             self.dirty.extend(retained);
@@ -853,8 +877,8 @@ impl<D: BlockDevice> FileSystem<D> {
     }
 
     pub fn sync(&mut self) -> Result<(), Error> {
-        let dirty = core::mem::take(&mut self.dirty);
-        if let Err(error) = self.commit(&dirty) {
+        let mut dirty = core::mem::take(&mut self.dirty);
+        if let Err(error) = self.commit(&mut dirty) {
             self.dirty = dirty;
             return Err(error);
         }
@@ -863,6 +887,12 @@ impl<D: BlockDevice> FileSystem<D> {
 
     pub fn gc(&mut self) -> Result<(), Error> {
         self.sync()?;
+        self.collect_committed()
+    }
+
+    // fsync may be publishing only a prefix of the dirty queue. GC must
+    // never recursively sync the suffix ahead of that prefix.
+    fn collect_committed(&mut self) -> Result<(), Error> {
         if self.superblock.features & FEATURE_SEGMENT_DIRECTORY == 0 {
             return self.migrate_directory();
         }
@@ -1070,7 +1100,7 @@ impl<D: BlockDevice> FileSystem<D> {
         self.device
     }
 
-    fn commit(&mut self, mutations: &[Mutation]) -> Result<(), Error> {
+    fn commit(&mut self, mutations: &mut Vec<Mutation>) -> Result<(), Error> {
         if mutations.is_empty() {
             return Ok(());
         }
@@ -1078,7 +1108,7 @@ impl<D: BlockDevice> FileSystem<D> {
             self.migrate_directory()?;
         }
         if self.needs_gc() {
-            self.gc()?;
+            self.collect_committed()?;
         }
         let txid = self.superblock.transaction + 1;
         let generation = self.superblock.generation + 1;
@@ -1121,10 +1151,12 @@ impl<D: BlockDevice> FileSystem<D> {
                 CommitStage::TransactionSuperblockFlushed,
             )),
         )?;
-        for mutation in mutations {
-            apply(&mut self.entries, mutation.clone())?;
-        }
+        // Keep the queue intact until the second flush succeeds. The
+        // published file buffers can then become the in-memory nodes.
         self.superblock = next;
+        for mutation in mutations.drain(..) {
+            apply(&mut self.entries, mutation)?;
+        }
         Ok(())
     }
 
@@ -1318,7 +1350,7 @@ fn observe_transaction(mutation: &Mutation) -> bool {
     }
 }
 
-fn records_for(txid: u64, generation: u64, mutations: &[Mutation]) -> Vec<Record> {
+fn records_for(txid: u64, generation: u64, mutations: &[Mutation]) -> Vec<Record<'_>> {
     let mut records = Vec::new();
     for mutation in mutations {
         match mutation {
@@ -1334,7 +1366,7 @@ fn records_for(txid: u64, generation: u64, mutations: &[Mutation]) -> Vec<Record
                         logical_offset: 0,
                         path: path.clone(),
                         secondary: String::new(),
-                        data: Vec::new(),
+                        data: Cow::Borrowed(&[]),
                     });
                 } else {
                     for (index, chunk) in data.chunks(max_data).enumerate() {
@@ -1346,7 +1378,7 @@ fn records_for(txid: u64, generation: u64, mutations: &[Mutation]) -> Vec<Record
                             logical_offset: (index * max_data) as u64,
                             path: path.clone(),
                             secondary: String::new(),
-                            data: chunk.to_vec(),
+                            data: Cow::Borrowed(chunk),
                         });
                     }
                 }
@@ -1363,7 +1395,7 @@ fn records_for(txid: u64, generation: u64, mutations: &[Mutation]) -> Vec<Record
                         logical_offset: (offset + index * max_data) as u64,
                         path: path.clone(),
                         secondary: String::new(),
-                        data: chunk.to_vec(),
+                        data: Cow::Borrowed(chunk),
                     });
                 }
             }
@@ -1375,7 +1407,7 @@ fn records_for(txid: u64, generation: u64, mutations: &[Mutation]) -> Vec<Record
                 logical_offset: 0,
                 path: path.clone(),
                 secondary: String::new(),
-                data: attributes.encode(),
+                data: Cow::Owned(attributes.encode()),
             }),
             Mutation::Mkdir(path) => records.push(Record {
                 kind: RecordKind::Mkdir,
@@ -1385,7 +1417,7 @@ fn records_for(txid: u64, generation: u64, mutations: &[Mutation]) -> Vec<Record
                 logical_offset: 0,
                 path: path.clone(),
                 secondary: String::new(),
-                data: Vec::new(),
+                data: Cow::Borrowed(&[]),
             }),
             Mutation::Remove(path) => records.push(Record {
                 kind: RecordKind::Remove,
@@ -1395,7 +1427,7 @@ fn records_for(txid: u64, generation: u64, mutations: &[Mutation]) -> Vec<Record
                 logical_offset: 0,
                 path: path.clone(),
                 secondary: String::new(),
-                data: Vec::new(),
+                data: Cow::Borrowed(&[]),
             }),
             Mutation::Rename(from, to) => records.push(Record {
                 kind: RecordKind::Rename,
@@ -1405,7 +1437,7 @@ fn records_for(txid: u64, generation: u64, mutations: &[Mutation]) -> Vec<Record
                 logical_offset: 0,
                 path: from.clone(),
                 secondary: to.clone(),
-                data: Vec::new(),
+                data: Cow::Borrowed(&[]),
             }),
         }
     }
@@ -1417,7 +1449,7 @@ fn records_for(txid: u64, generation: u64, mutations: &[Mutation]) -> Vec<Record
         logical_offset: 0,
         path: String::new(),
         secondary: String::new(),
-        data: Vec::new(),
+        data: Cow::Borrowed(&[]),
     });
     records
 }
@@ -1436,11 +1468,7 @@ fn snapshot_mutations(entries: &BTreeMap<String, Node>) -> Vec<Mutation> {
     mutations
 }
 
-fn apply_record(
-    entries: &mut BTreeMap<String, Node>,
-    record: Record,
-    relaxed: bool,
-) -> Result<(), Error> {
+fn apply_record(entries: &mut BTreeMap<String, Node>, record: Record<'_>) -> Result<(), Error> {
     match record.kind {
         RecordKind::Put => {
             let offset = usize::try_from(record.logical_offset).map_err(|_| Error::Corrupt)?;
@@ -1449,7 +1477,10 @@ fn apply_record(
                     .get(&record.path)
                     .map(Node::attributes)
                     .unwrap_or_else(|| Attributes::new(false, 0));
-                entries.insert(record.path, Node::File(record.data, attributes));
+                entries.insert(
+                    record.path,
+                    Node::File(record.data.into_owned(), attributes),
+                );
                 return Ok(());
             }
             let Some(Node::File(data, _)) = entries.get_mut(&record.path) else {
@@ -1466,34 +1497,14 @@ fn apply_record(
         RecordKind::Mkdir => apply(entries, Mutation::Mkdir(record.path)),
         RecordKind::Attributes => {
             let attributes = Attributes::decode(&record.data)?;
-            if relaxed && !entries.contains_key(&record.path) {
-                return Ok(());
-            }
             apply(entries, Mutation::Attributes(record.path, attributes))
         }
         RecordKind::Patch => {
             let offset = usize::try_from(record.logical_offset).map_err(|_| Error::Corrupt)?;
-            let end = offset
-                .checked_add(record.data.len())
-                .filter(|end| *end <= MAX_RANGE_FILE_BYTES)
-                .ok_or(Error::Corrupt)?;
-            // Victim planning may remove the base Put before retained patches
-            // are replayed. The final state diff restores the complete file.
-            if relaxed && !entries.contains_key(&record.path) {
-                entries.insert(
-                    record.path.clone(),
-                    Node::File(Vec::new(), Attributes::new(false, 0)),
-                );
-            }
-            if relaxed && let Some(Node::File(bytes, _)) = entries.get_mut(&record.path) {
-                if offset > bytes.len() {
-                    bytes
-                        .try_reserve_exact(end - bytes.len())
-                        .map_err(|_| Error::NoSpace)?;
-                    bytes.resize(offset, 0);
-                }
-            }
-            apply(entries, Mutation::Patch(record.path, offset, record.data))
+            apply(
+                entries,
+                Mutation::Patch(record.path, offset, record.data.into_owned()),
+            )
         }
         RecordKind::Remove => apply(entries, Mutation::Remove(record.path)),
         RecordKind::Rename => apply(entries, Mutation::Rename(record.path, record.secondary)),
@@ -1503,7 +1514,7 @@ fn apply_record(
 
 fn append_directory_records<D: BlockDevice>(
     device: &mut D,
-    records: &[Record],
+    records: &[Record<'_>],
     directory: &mut SegmentDirectory,
     total_blocks: u64,
     protected: &[SegmentDirectory; 2],
@@ -1557,9 +1568,8 @@ fn append_directory_records<D: BlockDevice>(
         let tail = directory.as_mut_slice().last_mut().ok_or(Error::NoSpace)?;
         let start = segment_start(tail.index) + tail.used as u64;
         for (offset, chunk) in bytes.chunks_exact(BLOCK_SIZE).enumerate() {
-            let mut block = [0u8; BLOCK_SIZE];
-            block.copy_from_slice(chunk);
-            device.write_block(start + offset as u64, &block)?;
+            let block = chunk.try_into().map_err(|_| Error::Corrupt)?;
+            device.write_block(start + offset as u64, block)?;
         }
         tail.used += blocks as u16;
     }
@@ -1633,7 +1643,7 @@ fn replay<D: BlockDevice>(
     if superblock.features & FEATURE_SEGMENT_DIRECTORY != 0 {
         return replay_directory(device, superblock.directory);
     }
-    let mut replay = ReplayState::new(false);
+    let mut replay = ReplayState::new();
     let mut block = superblock.checkpoint;
     let segment_origin = arena_start(superblock.total_blocks, superblock.arena);
     let strict_segment_layout = superblock.features & FEATURE_SEGMENT_LAYOUT != 0;
@@ -1661,22 +1671,7 @@ fn replay_directory<D: BlockDevice>(
     device: &mut D,
     directory: SegmentDirectory,
 ) -> Result<BTreeMap<String, Node>, Error> {
-    replay_directory_mode(device, directory, false)
-}
-
-fn replay_directory_relaxed<D: BlockDevice>(
-    device: &mut D,
-    directory: SegmentDirectory,
-) -> Result<BTreeMap<String, Node>, Error> {
-    replay_directory_mode(device, directory, true)
-}
-
-fn replay_directory_mode<D: BlockDevice>(
-    device: &mut D,
-    directory: SegmentDirectory,
-    relaxed: bool,
-) -> Result<BTreeMap<String, Node>, Error> {
-    let mut replay = ReplayState::new(relaxed);
+    let mut replay = ReplayState::new();
     for segment in directory.as_slice() {
         let start = segment_start(segment.index);
         let limit = start + segment.used as u64;
@@ -1700,66 +1695,99 @@ fn replay_directory_mode<D: BlockDevice>(
     replay.finish()
 }
 
-fn segment_transaction_sets<D: BlockDevice>(
+#[derive(Default)]
+struct SegmentUse {
+    transactions: Vec<u64>,
+    file: Option<String>,
+    mixed: bool,
+    starts_with_put: bool,
+    attributes: bool,
+}
+
+impl SegmentUse {
+    fn observe(&mut self, header: &[u8; BLOCK_SIZE], kind: RecordKind) -> Result<(), Error> {
+        if kind == RecordKind::Padding {
+            return Ok(());
+        }
+        let tx = get_u64(header, 8);
+        if self.transactions.last() != Some(&tx) {
+            self.transactions.push(tx);
+        }
+        if kind == RecordKind::Commit || self.mixed {
+            return Ok(());
+        }
+        if !matches!(kind, RecordKind::Put | RecordKind::Attributes) {
+            self.mixed = true;
+            return Ok(());
+        }
+        let len = get_u16(header, 24) as usize;
+        if len > MAX_PATH_BYTES {
+            return Err(Error::Corrupt);
+        }
+        let path = core::str::from_utf8(&header[RECORD_HEADER_SIZE..RECORD_HEADER_SIZE + len])
+            .map_err(|_| Error::Utf8)?;
+        if let Some(file) = &self.file {
+            self.mixed = file != path;
+        } else {
+            self.starts_with_put = kind == RecordKind::Put && get_u64(header, 48) == 0;
+            self.file = Some(copy_string(path)?);
+        }
+        self.attributes |= kind == RecordKind::Attributes;
+        Ok(())
+    }
+}
+
+fn scan_segments<D: BlockDevice>(
     device: &mut D,
     directory: SegmentDirectory,
-) -> Result<Vec<Vec<u64>>, Error> {
+) -> Result<Vec<SegmentUse>, Error> {
     let mut result = Vec::new();
+    let mut header = [0u8; BLOCK_SIZE];
     for segment in directory.as_slice() {
-        let start = segment_start(segment.index);
-        let limit = start + segment.used as u64;
-        let mut block = start;
-        let mut transactions = Vec::new();
+        let mut block = segment_start(segment.index);
+        let limit = block + segment.used as u64;
+        let mut usage = SegmentUse::default();
+        // The active directory is immutable and was verified on mount.
+        // Group transactions by their headers without rereading extents.
         while block < limit {
-            let (kind, transaction, consumed) = read_record_identity(device, block, limit)?;
-            if kind != RecordKind::Padding && !transactions.contains(&transaction) {
-                transactions.push(transaction);
+            device.read_block(block, &mut header)?;
+            let blocks = get_u32(&header, 32) as u64;
+            if get_u32(&header, 0) != RECORD_MAGIC || blocks == 0 || blocks > limit - block {
+                return Err(Error::Corrupt);
             }
-            block += consumed;
+            usage.observe(&header, record_kind(header[4])?)?;
+            block += blocks;
         }
-        result.push(transactions);
+        result.push(usage);
     }
     Ok(result)
 }
 
-fn read_record_identity<D: BlockDevice>(
-    device: &mut D,
-    start: u64,
-    limit: u64,
-) -> Result<(RecordKind, u64, u64), Error> {
-    let mut first = [0u8; BLOCK_SIZE];
-    device.read_block(start, &mut first)?;
-    if get_u32(&first, 0) != RECORD_MAGIC {
-        return Err(Error::Corrupt);
+// A contiguous component of complete writes to one path is independent
+// of earlier versions only when it starts at offset zero and also supplies
+// the attributes. Patches, renames and mixed segments use strict replay.
+fn replacement_path<'a>(usage: &'a [SegmentUse], group: &[usize]) -> Option<&'a str> {
+    let first = *group.first()?;
+    let path = usage[first].file.as_deref()?;
+    if !usage[first].starts_with_put {
+        return None;
     }
-    let blocks = get_u32(&first, 32) as u64;
-    if blocks == 0 || start.checked_add(blocks).is_none_or(|end| end > limit) {
-        return Err(Error::Corrupt);
+    let mut attributes = false;
+    for (i, &segment) in group.iter().enumerate() {
+        let part = &usage[segment];
+        if segment != first + i || part.mixed || part.file.as_deref().is_some_and(|p| p != path) {
+            return None;
+        }
+        attributes |= part.attributes;
     }
-    let kind = match first[4] {
-        1 => RecordKind::Put,
-        2 => RecordKind::Mkdir,
-        3 => RecordKind::Remove,
-        4 => RecordKind::Rename,
-        5 => RecordKind::Commit,
-        6 => RecordKind::Padding,
-        7 => RecordKind::Patch,
-        8 => RecordKind::Attributes,
-        _ => return Err(Error::Corrupt),
-    };
-    if kind == RecordKind::Padding && blocks > SEGMENT_BLOCKS {
-        return Err(Error::Corrupt);
-    }
-    // Mount already verified every payload and CRC in this immutable
-    // directory. Victim grouping only needs transaction identity and length.
-    Ok((kind, get_u64(&first, 8), blocks))
+    attributes.then_some(path)
 }
 
-fn segment_components(transaction_sets: &[Vec<u64>]) -> Vec<Vec<usize>> {
+fn segment_components(transaction_sets: &[SegmentUse]) -> Vec<Vec<usize>> {
     let mut parent: Vec<usize> = (0..transaction_sets.len()).collect();
     let mut owners = BTreeMap::new();
     for (segment, transactions) in transaction_sets.iter().enumerate() {
-        for transaction in transactions {
+        for transaction in &transactions.transactions {
             if let Some(previous) = owners.insert(*transaction, segment) {
                 union_components(&mut parent, previous, segment);
             }
@@ -1836,7 +1864,7 @@ fn state_diff(base: &BTreeMap<String, Node>, target: &BTreeMap<String, Node>) ->
     mutations
 }
 
-fn encoded_record_blocks(records: &[Record]) -> Result<u64, Error> {
+fn encoded_record_blocks(records: &[Record<'_>]) -> Result<u64, Error> {
     let mut blocks = 0u64;
     for record in records {
         let payload = RECORD_HEADER_SIZE
@@ -1863,13 +1891,32 @@ fn select_victim<D: BlockDevice>(
     superblock: Superblock,
     target: &BTreeMap<String, Node>,
 ) -> Result<VictimPlan, Error> {
-    let transaction_sets = segment_transaction_sets(device, superblock.directory)?;
-    let components = segment_components(&transaction_sets);
+    let usage = scan_segments(device, superblock.directory)?;
+    let components = segment_components(&usage);
+    for pair in components.windows(2) {
+        let [older, newer] = pair else { unreachable!() };
+        if older.last().map(|i| i + 1) == newer.first().copied()
+            && let Some(path) = replacement_path(&usage, older)
+            && replacement_path(&usage, newer) == Some(path)
+        {
+            return Ok(VictimPlan {
+                retained: directory_without(superblock.directory, older)?,
+                mutations: Vec::new(),
+                live_blocks: 1, // the GC commit record
+                capacity_blocks: older.len() as u64 * SEGMENT_BLOCKS,
+            });
+        }
+    }
     let mut best: Option<VictimPlan> = None;
     for removed in components {
         let retained = directory_without(superblock.directory, &removed)?;
-        let Ok(base) = replay_directory_relaxed(device, retained) else {
-            continue;
+        // A later patch, rename or attributes record may depend on a
+        // removed predecessor. Appending a diff cannot repair an invalid
+        // intermediate replay, even if the final payload would match.
+        let base = match replay_directory(device, retained) {
+            Ok(entries) => entries,
+            Err(error @ (Error::Io | Error::NoSpace | Error::Busy)) => return Err(error),
+            Err(_) => continue,
         };
         let mutations = state_diff(&base, target);
         let records = records_for(
@@ -1906,63 +1953,43 @@ fn select_victim<D: BlockDevice>(
 
 struct ReplayState {
     entries: BTreeMap<String, Node>,
-    pending: Vec<Record>,
-    pending_tx: u64,
-    relaxed: bool,
+    pending_tx: Option<u64>,
 }
 
 impl ReplayState {
-    fn new(relaxed: bool) -> Self {
+    fn new() -> Self {
         let mut entries = BTreeMap::new();
         entries.insert("/".to_string(), Node::Directory(Attributes::new(true, 0)));
         Self {
             entries,
-            pending: Vec::new(),
-            pending_tx: 0,
-            relaxed,
+            pending_tx: None,
         }
     }
 
-    fn accept(&mut self, record: Record) -> Result<(), Error> {
-        if self.pending_tx != 0 && record.txid != self.pending_tx {
+    fn accept(&mut self, record: Record<'_>) -> Result<(), Error> {
+        if self.pending_tx.is_some_and(|id| id != record.txid) {
             return Err(Error::Corrupt);
         }
-        self.pending_tx = record.txid;
-        match record.kind {
-            RecordKind::Attributes
-            | RecordKind::Put
-            | RecordKind::Patch
-            | RecordKind::Mkdir
-            | RecordKind::Remove
-            | RecordKind::Rename => {
-                self.pending.push(record);
-            }
-            RecordKind::Commit => {
-                for record in self.pending.drain(..) {
-                    let kind = record.kind;
-                    if let Err(error) = apply_record(&mut self.entries, record, self.relaxed) {
-                        if !(self.relaxed && kind == RecordKind::Rename && error == Error::NotFound)
-                        {
-                            return Err(error);
-                        }
-                    }
-                }
-                self.pending_tx = 0;
-            }
-            RecordKind::Padding => return Err(Error::Corrupt),
+        if record.kind == RecordKind::Commit {
+            self.pending_tx = None;
+            return Ok(());
         }
-        Ok(())
+        // The entire map stays private until finish. A bad CRC, missing
+        // commit or invalid extent discards the map, so replay need not
+        // keep a second transaction-sized copy of the file contents.
+        self.pending_tx = Some(record.txid);
+        apply_record(&mut self.entries, record)
     }
 
     fn finish(self) -> Result<BTreeMap<String, Node>, Error> {
-        if !self.pending.is_empty() || self.pending_tx != 0 {
+        if self.pending_tx.is_some() {
             return Err(Error::Corrupt);
         }
         Ok(self.entries)
     }
 }
 
-fn encode_record(record: &Record) -> Result<Vec<u8>, Error> {
+fn encode_record(record: &Record<'_>) -> Result<Vec<u8>, Error> {
     if record.path.len() > 255 || record.secondary.len() > 255 {
         return Err(Error::NameTooLong);
     }
@@ -1991,107 +2018,83 @@ fn encode_record(record: &Record) -> Result<Vec<u8>, Error> {
     Ok(out)
 }
 
+fn record_kind(tag: u8) -> Result<RecordKind, Error> {
+    match tag {
+        1 => Ok(RecordKind::Put),
+        2 => Ok(RecordKind::Mkdir),
+        3 => Ok(RecordKind::Remove),
+        4 => Ok(RecordKind::Rename),
+        5 => Ok(RecordKind::Commit),
+        6 => Ok(RecordKind::Padding),
+        7 => Ok(RecordKind::Patch),
+        8 => Ok(RecordKind::Attributes),
+        _ => Err(Error::Corrupt),
+    }
+}
+
 fn read_record<D: BlockDevice>(
     device: &mut D,
     start: u64,
     limit: u64,
-) -> Result<(Record, u64), Error> {
-    let mut first = [0u8; BLOCK_SIZE];
-    device.read_block(start, &mut first)?;
-    if get_u32(&first, 0) != RECORD_MAGIC {
+) -> Result<(Record<'static>, u64), Error> {
+    let mut block = [0u8; BLOCK_SIZE];
+    device.read_block(start, &mut block)?;
+    let blocks = get_u32(&block, 32) as u64;
+    if get_u32(&block, 0) != RECORD_MAGIC
+        || blocks == 0
+        || start.checked_add(blocks).is_none_or(|end| end > limit)
+    {
         return Err(Error::Corrupt);
     }
-    let blocks = get_u32(&first, 32) as u64;
-    if blocks == 0 || start.checked_add(blocks).is_none_or(|end| end > limit) {
+    let kind = record_kind(block[4])?;
+    let path_len = get_u16(&block, 24) as usize;
+    let secondary_len = get_u16(&block, 26) as usize;
+    let data_len = get_u32(&block, 28) as usize;
+    let path_end = RECORD_HEADER_SIZE + path_len;
+    let payload_start = path_end + secondary_len;
+    if path_len > MAX_PATH_BYTES
+        || secondary_len > MAX_PATH_BYTES
+        || (payload_start + data_len) as u64 > blocks * BLOCK_SIZE as u64
+        || (kind == RecordKind::Padding
+            && (blocks > SEGMENT_BLOCKS || path_len + secondary_len + data_len != 0))
+    {
         return Err(Error::Corrupt);
     }
-    if first[4] == RecordKind::Padding as u8 {
-        if blocks > SEGMENT_BLOCKS
-            || get_u16(&first, 24) != 0
-            || get_u16(&first, 26) != 0
-            || get_u32(&first, 28) != 0
-        {
-            return Err(Error::Corrupt);
-        }
-        let expected = get_u32(&first, 36);
-        put_u32(&mut first, 36, 0);
-        let mut crc = crc32c_update(!0u32, &first);
-        for index in 1..blocks {
-            let mut block = [0u8; BLOCK_SIZE];
-            device.read_block(start + index, &mut block)?;
-            crc = crc32c_update(crc, &block);
-        }
-        if (!crc) != expected {
-            return Err(Error::Corrupt);
-        }
-        return Ok((
-            Record {
-                kind: RecordKind::Padding,
-                txid: 0,
-                generation: 0,
-                object: 0,
-                logical_offset: 0,
-                path: String::new(),
-                secondary: String::new(),
-                data: Vec::new(),
-            },
-            blocks,
-        ));
-    }
-    let mut bytes = vec![0u8; blocks as usize * BLOCK_SIZE];
-    bytes[..BLOCK_SIZE].copy_from_slice(&first);
-    for index in 1..blocks {
-        let mut block = [0u8; BLOCK_SIZE];
-        device.read_block(start + index, &mut block)?;
-        let offset = index as usize * BLOCK_SIZE;
-        bytes[offset..offset + BLOCK_SIZE].copy_from_slice(&block);
-    }
-    let expected = get_u32(&bytes, 36);
-    put_u32(&mut bytes, 36, 0);
-    if crc32c(&bytes) != expected {
-        return Err(Error::Corrupt);
-    }
-    let kind = match bytes[4] {
-        1 => RecordKind::Put,
-        2 => RecordKind::Mkdir,
-        3 => RecordKind::Remove,
-        4 => RecordKind::Rename,
-        5 => RecordKind::Commit,
-        6 => RecordKind::Padding,
-        7 => RecordKind::Patch,
-        8 => RecordKind::Attributes,
-        _ => return Err(Error::Corrupt),
+    let mut record = Record {
+        kind,
+        txid: get_u64(&block, 8),
+        generation: get_u64(&block, 16),
+        object: get_u64(&block, 40),
+        logical_offset: get_u64(&block, 48),
+        path: copy_string(
+            core::str::from_utf8(&block[RECORD_HEADER_SIZE..path_end]).map_err(|_| Error::Utf8)?,
+        )?,
+        secondary: copy_string(
+            core::str::from_utf8(&block[path_end..payload_start]).map_err(|_| Error::Utf8)?,
+        )?,
+        data: Cow::Owned(Vec::new()),
     };
-    let path_len = get_u16(&bytes, 24) as usize;
-    let secondary_len = get_u16(&bytes, 26) as usize;
-    let data_len = get_u32(&bytes, 28) as usize;
-    let end = RECORD_HEADER_SIZE + path_len + secondary_len + data_len;
-    if end > bytes.len() {
+    // Both bounded paths fit in the first block. Stream the remaining
+    // blocks directly into the payload while checking every padding byte.
+    let data = record.data.to_mut();
+    data.try_reserve_exact(data_len)
+        .map_err(|_| Error::NoSpace)?;
+    let expected = get_u32(&block, 36);
+    put_u32(&mut block, 36, 0);
+    let mut crc = !0u32;
+    for index in 0..blocks {
+        if index != 0 {
+            device.read_block(start + index, &mut block)?;
+        }
+        crc = crc32c_update(crc, &block);
+        let offset = if index == 0 { payload_start } else { 0 };
+        let count = (data_len - data.len()).min(BLOCK_SIZE - offset);
+        data.extend_from_slice(&block[offset..offset + count]);
+    }
+    if !crc != expected {
         return Err(Error::Corrupt);
     }
-    let mut cursor = RECORD_HEADER_SIZE;
-    let path = core::str::from_utf8(&bytes[cursor..cursor + path_len])
-        .map_err(|_| Error::Utf8)?
-        .to_string();
-    cursor += path_len;
-    let secondary = core::str::from_utf8(&bytes[cursor..cursor + secondary_len])
-        .map_err(|_| Error::Utf8)?
-        .to_string();
-    cursor += secondary_len;
-    let data = bytes[cursor..cursor + data_len].to_vec();
-    Ok((
-        Record {
-            kind,
-            txid: get_u64(&bytes, 8),
-            generation: get_u64(&bytes, 16),
-            object: get_u64(&bytes, 40),
-            logical_offset: get_u64(&bytes, 48),
-            path,
-            secondary,
-            data,
-        },
-        blocks,
-    ))
+    Ok((record, blocks))
 }
 
 fn apply(entries: &mut BTreeMap<String, Node>, mutation: Mutation) -> Result<(), Error> {
@@ -2136,19 +2139,17 @@ fn apply(entries: &mut BTreeMap<String, Node>, mutation: Mutation) -> Result<(),
         Mutation::Rename(from, to) => {
             let mut moved = Vec::new();
             let prefix = from.clone() + "/";
-            for (candidate, node) in entries.iter() {
+            for candidate in entries.keys() {
                 if candidate == &from || candidate.starts_with(&prefix) {
                     let suffix = &candidate[from.len()..];
-                    moved.push((candidate.clone(), to.clone() + suffix, node.clone()));
+                    moved.push((candidate.clone(), to.clone() + suffix));
                 }
             }
             if moved.is_empty() {
                 return Err(Error::NotFound);
             }
-            for (old, _, _) in &moved {
-                entries.remove(old);
-            }
-            for (_, new, node) in moved {
+            for (old, new) in moved {
+                let node = entries.remove(&old).ok_or(Error::Corrupt)?;
                 entries.insert(new, node);
             }
         }
@@ -2317,21 +2318,6 @@ fn object_number(path: &str) -> u64 {
         hash = hash.wrapping_mul(0x100_0000_01b3);
     }
     hash
-}
-
-pub fn crc32c(bytes: &[u8]) -> u32 {
-    !crc32c_update(!0u32, bytes)
-}
-
-fn crc32c_update(mut crc: u32, bytes: &[u8]) -> u32 {
-    for &byte in bytes {
-        crc ^= byte as u32;
-        for _ in 0..8 {
-            let mask = (crc & 1).wrapping_neg();
-            crc = (crc >> 1) ^ (0x82f6_3b78 & mask);
-        }
-    }
-    crc
 }
 
 fn put_u16(out: &mut [u8], offset: usize, value: u16) {

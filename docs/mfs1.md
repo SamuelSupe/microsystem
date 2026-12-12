@@ -18,6 +18,18 @@ unified acceptance log is `target/unified-mfs1-resilience-final.log`.
 
 ## On-disk contract
 
+The EL0 block driver submits each 4 KiB page as one data descriptor spanning
+eight consecutive 512-byte sectors. Capacity checks cover the end of the entire
+page. Cache hits can finish in a bounded poll, followed by an interrupt wait
+with a deadline. The watchdog starts after publication and the bounded poll.
+It allows three seconds for a page transfer and ten for a flush, which may
+need to drain many previous writes. The driver rechecks the used index after
+reading the clock so a descheduled issuer can still observe a completion.
+A real timeout exits the driver and requires controller recovery before any
+DMA buffer can be reused. MFS1 still waits for the data flush before publishing
+the new superblock and waits for its separate flush before acknowledging a
+commit. The on-disk format is unchanged.
+
 - block size is 4 KiB and a segment is 256 blocks;
 - feature bit 0 is segment layout, bit 1 is segment directory, bit 2 enables
   range-write records and bit 3 enables attributes (`0xf` for newly written
@@ -53,7 +65,9 @@ If only one copy is healthy it reports degraded metadata and exits non-zero;
 the payload and records are not silently treated as repaired.
 
 `fsync` failure returns `Err` without losing or reordering the dirty mutation
-list; retry replays the original sequence. `WriteAtomic` stages the temporary
+list. Retry replays the original sequence. A path sync commits the prefix through
+the last mutation affecting that path. Internal GC sees only committed data,
+so it cannot recursively publish the still-buffered suffix. `WriteAtomic` stages the temporary
 file, then uses one `replace_file` transaction containing `Remove(target)` and
 `Rename(temp,target)`, followed by a durable final fsync. At each of the four
 fault points (write/data flush/superblock write/superblock flush), remount sees
@@ -185,6 +199,19 @@ data recovery and does not reconstruct corrupted data blocks or ambiguous
 records.
 
 ## GC and recovery
+
+Replay consumes records in transaction order. New writes can transfer ownership
+of their buffers and range reads can borrow the requested slice. The filesystem
+service copies out the returned bytes while the mount is still borrowed.
+CRC32C uses the same Castagnoli checksum as the database.
+
+GC groups segments that share transactions by scanning record headers. For
+two adjacent groups containing only full replacements of the same file, the
+older group can be reclaimed without rereading its extents. Each group must
+begin with an offset-zero Put and include attributes. Mixed paths, patches
+and renames use replay of the retained directory. A victim that leaves an
+invalid intermediate replay is skipped, even if an appended state diff could
+recreate the final bytes. Device and allocation errors are propagated.
 
 GC starts below 15% free space and runs until at least 25% free. The directory
 GC chooses a low live-block/capacity victim, writes a new candidate directory

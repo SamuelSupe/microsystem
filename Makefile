@@ -6,9 +6,12 @@ ifneq ($(filter $(ARCH),$(VALID_ARCHES)),$(ARCH))
 $(error ARCH must be aarch64, riscv64, or x86_64 (got $(ARCH)))
 endif
 
-RUN = $(DOCKER) run --rm -e ARCH=$(ARCH) -e MICROSYSTEM_DISK_PATH -e MICROSYSTEM_CONTAINER=1 -e RUSTUP_TOOLCHAIN=1.97.1 -v $(CURDIR):/workspace -w /workspace $(IMAGE)
+RUN = $(DOCKER) run --rm -e ARCH=$(ARCH) -e MICROSYSTEM_DISK_PATH -e MICROSYSTEM_CONTAINER=1 \
+    -e MICROSYSTEM_DESKTOP_ROUNDS -e MICROSYSTEM_HOTPLUG_ROUNDS -e MICROSYSTEM_IDENTITY_ROUNDS \
+    -e MICROSYSTEM_SOAK_ROUNDS -e MICROSYSTEM_SOAK_PERIOD -e RUSTUP_TOOLCHAIN=1.97.1 \
+    -v $(CURDIR):/workspace -w /workspace $(IMAGE)
 
-.PHONY: image build run gui ssh test test-recovery test-desktop test-vfs test-network test-identity fsck clean
+.PHONY: image build run gui ssh test test-recovery test-flush test-perf test-soak test-desktop test-vfs test-network test-identity fsck clean
 
 image:
 	DOCKER=$(DOCKER) IMAGE=$(IMAGE) scripts/build-image.sh
@@ -30,6 +33,16 @@ test: build
 
 test-recovery: build
 	$(RUN) python3 scripts/service-recovery-qemu.py
+
+test-flush: build
+	$(RUN) env MICROSYSTEM_RECOVERY_FLUSH_ONLY=1 MICROSYSTEM_RECOVERY_ARTIFACT=flush-recovery python3 scripts/service-recovery-qemu.py
+	$(RUN) target/release/mfsctl fsck target/flush-recovery.img
+
+test-perf: build
+	$(RUN) env MICROSYSTEM_RECOVERY_PERF_ONLY=1 MICROSYSTEM_RECOVERY_ARTIFACT=desktop-perf python3 scripts/service-recovery-qemu.py
+
+test-soak: build
+	$(RUN) env MICROSYSTEM_RECOVERY_SOAK_ONLY=1 python3 scripts/service-recovery-qemu.py
 
 test-desktop: build
 	$(RUN) env MICROSYSTEM_RECOVERY_DESKTOP_ONLY=1 python3 scripts/service-recovery-qemu.py

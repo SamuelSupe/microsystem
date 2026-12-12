@@ -62,15 +62,12 @@ impl<D: BlockDevice> BlockDevice for VolumeDevice<D> {
                     out.copy_from_slice(data);
                     return Ok(());
                 }
-                let data = root.try_borrow().map_err(|_| Error::Busy)?.read_range(
-                    path,
-                    block as usize * BLOCK_SIZE,
-                    BLOCK_SIZE,
-                )?;
+                let root = root.try_borrow().map_err(|_| Error::Busy)?;
+                let data = root.read_slice(path, block as usize * BLOCK_SIZE, BLOCK_SIZE)?;
                 if data.len() != BLOCK_SIZE {
                     return Err(Error::Io);
                 }
-                out.copy_from_slice(&data);
+                out.copy_from_slice(data);
                 Ok(())
             }
         }

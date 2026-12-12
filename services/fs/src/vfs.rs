@@ -211,9 +211,8 @@ impl<D: BlockDevice> Vfs<D> {
         data.try_reserve_exact(mib as usize * 1024 * 1024)
             .map_err(|_| Error::NoSpace)?;
         data.resize(mib as usize * 1024 * 1024, 0);
-        self.root.borrow_mut().put(&image, &data)?;
+        self.root.borrow_mut().put_owned(&image, data)?;
         self.root.borrow_mut().fsync(&image)?;
-        drop(data);
         let device = VolumeDevice::image(self.root.clone(), image.clone())?;
         let mut filesystem = mfs1::format(device)?;
         filesystem.set_timestamp(self.timestamp);

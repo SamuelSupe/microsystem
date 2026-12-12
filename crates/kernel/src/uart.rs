@@ -92,7 +92,7 @@ impl Uart {
     }
 }
 
-pub fn set_physical_base(physical: usize) {
+pub fn initialize(physical: usize) {
     if physical != 0 {
         #[cfg(not(target_arch = "x86_64"))]
         UART_BASE.store(
@@ -101,6 +101,33 @@ pub fn set_physical_base(physical: usize) {
         );
         #[cfg(target_arch = "x86_64")]
         UART_BASE.store(physical, Ordering::Relaxed);
+        enable_receive_fifo();
+    }
+}
+
+// Switching FIFO mode clears the receive buffer. Keep any early input
+// intact, and configure the device only once, before the console runs.
+#[cfg(target_arch = "aarch64")]
+fn enable_receive_fifo() {
+    const RX_EMPTY: u32 = 1 << 4;
+    const BUSY: u32 = 1 << 3;
+    const LINE_CONTROL: usize = 0x2c;
+    const FIFO_ENABLE: u32 = 1 << 4;
+    if Uart::read_reg(READY_OFFSET) & (RX_EMPTY | BUSY) == RX_EMPTY {
+        let line = Uart::read_reg(LINE_CONTROL);
+        Uart::write_reg(LINE_CONTROL, line | FIFO_ENABLE);
+    }
+}
+
+#[cfg(any(target_arch = "riscv64", target_arch = "x86_64"))]
+fn enable_receive_fifo() {
+    const LINE_STATUS: usize = 5;
+    const RX_READY: u32 = 1;
+    const FIFO_CONTROL: usize = 2;
+    const FIFO_ENABLE: u32 = 1;
+    const TRIGGER_14_BYTES: u32 = 0b11 << 6;
+    if Uart::read_reg(LINE_STATUS) & RX_READY == 0 {
+        Uart::write_reg(FIFO_CONTROL, FIFO_ENABLE | TRIGGER_14_BYTES);
     }
 }
 

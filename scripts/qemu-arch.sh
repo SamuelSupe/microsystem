@@ -37,6 +37,7 @@ case "$MICROSYSTEM_ARCH" in
     MICROSYSTEM_QEMU_BINARY='qemu-system-x86_64'
     MICROSYSTEM_QEMU_PLATFORM_ARGS=(
       -machine 'q35,kernel-irqchip=split'
+      -global 'ICH9-LPC.acpi-pci-hotplug-with-bridge-support=off'
       -cpu 'qemu64,+x2apic'
       -device 'intel-iommu,intremap=on,caching-mode=on,device-iotlb=on'
       -device 'isa-debug-exit,iobase=0xf4,iosize=0x04'
@@ -51,3 +52,11 @@ case "$MICROSYSTEM_ARCH" in
     return 2 2>/dev/null || exit 2
     ;;
 esac
+
+if [[ "$MICROSYSTEM_ARCH" == x86_64 ]]; then
+  MICROSYSTEM_QEMU_BOOT_ARGS+=(-boot d -cdrom build/microsystem-x86_64.iso)
+  MICROSYSTEM_QEMU_SUCCESS=33
+else
+  MICROSYSTEM_QEMU_BOOT_ARGS+=(-kernel "target/$MICROSYSTEM_TARGET/release/microsystem-kernel")
+  MICROSYSTEM_QEMU_SUCCESS=0
+fi

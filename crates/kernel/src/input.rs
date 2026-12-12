@@ -37,6 +37,7 @@ struct InputDevice {
     transport: pci::VirtioTransport,
     queue: *mut u8,
     used_consumer: u16,
+    batch_end: u16,
 }
 
 unsafe impl Send for InputDevice {}
@@ -61,19 +62,32 @@ pub fn poll() -> Option<InputEvent> {
     if !ACTIVE.load(Ordering::Acquire) {
         return None;
     }
-    for index in 0..2 {
-        let mut device = unsafe { DEVICES[index]? };
-        let queue = unsafe { core::slice::from_raw_parts_mut(device.queue, 4096) };
-        let used = get16(queue, USED_OFFSET + 2);
-        if device.used_consumer == used {
+    // Only windowd can poll, under the scheduler lock. VirtIO provides no
+    // cross-device timestamp. Apply queued pointer focus changes before the
+    // keys in the same snapshot, without letting new motion starve the keys.
+    let devices = unsafe { &mut *(&raw mut DEVICES) };
+    if devices
+        .iter()
+        .flatten()
+        .all(|d| d.used_consumer == d.batch_end)
+    {
+        for device in devices.iter_mut().flatten() {
+            let queue = unsafe { core::slice::from_raw_parts(device.queue, 4096) };
+            let used = get16(queue, USED_OFFSET + 2);
+            let pending = used.wrapping_sub(device.used_consumer).min(QUEUE_SIZE);
+            device.batch_end = device.used_consumer.wrapping_add(pending);
+        }
+    }
+    for device in devices.iter_mut().rev().flatten() {
+        if device.used_consumer == device.batch_end {
             continue;
         }
+        let queue = unsafe { core::slice::from_raw_parts_mut(device.queue, 4096) };
         dma_barrier();
         let used_slot = (device.used_consumer % QUEUE_SIZE) as usize;
         let descriptor = get32(queue, USED_OFFSET + 4 + used_slot * 8) as u16;
         if descriptor >= QUEUE_SIZE {
             device.used_consumer = device.used_consumer.wrapping_add(1);
-            unsafe { DEVICES[index] = Some(device) };
             continue;
         }
         let offset = EVENT_OFFSET + descriptor as usize * EVENT_BYTES;
@@ -95,7 +109,6 @@ pub fn poll() -> Option<InputEvent> {
         if let Some(notify) = device.transport.queue_notify_offset() {
             write16(device.transport.notify + notify, 0);
         }
-        unsafe { DEVICES[index] = Some(device) };
         return Some(event);
     }
     if !FAULT_REPORTED.load(Ordering::Acquire) {
@@ -175,6 +188,7 @@ fn activate_one(
         transport,
         queue: queue.cast::<u8>(),
         used_consumer: 0,
+        batch_end: 0,
     })
 }
 
