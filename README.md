@@ -6,7 +6,7 @@
 
 > An AI-assisted attempt to implement a complete operating-system ecosystem — from a multi-architecture microkernel to storage, networking, SSH, GUI, a user-space database, and a capability-aware scripting runtime.
 
-[简体中文](README.zh-CN.md) · **English**
+[Website](https://samuelsupe.github.io/microsystem/?lang=en) · [简体中文](README.zh-CN.md) · **English**
 
 MicroSystem is a small, explicit, end-to-end operating-system experiment. The goal is not to recreate Linux in miniature; it is to explore whether AI can help carry a coherent systems design all the way from boot code and hardware isolation to user-facing applications.
 

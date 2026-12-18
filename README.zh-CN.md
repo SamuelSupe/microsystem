@@ -6,7 +6,7 @@
 
 > 一次由 AI 辅助、从多架构微内核延伸到存储、网络、SSH、GUI、用户态数据库与能力感知脚本运行时的完整操作系统生态实现尝试。
 
-**简体中文** · [English](README.md)
+[官网](https://samuelsupe.github.io/microsystem/) · **简体中文** · [English](README.md)
 
 MicroSystem 是一个小型、明确、端到端的操作系统实验。它并不是把 Linux 缩小重写，而是尝试回答一个更具体的问题：AI 能否帮助我们把一致的系统设计，从启动代码与硬件隔离一路推进到用户可操作的应用生态。
 

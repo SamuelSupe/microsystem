@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101845">
+  <title>MicroSystem — 开源微内核操作系统</title>
+  <meta name="description" content="MicroSystem 是用 Rust 编写的开源研究型操作系统。在 QEMU 中启动 AArch64、RV64GC 或 x86_64，探索微内核、用户态服务和图形桌面。">
+  <meta property="og:title" content="MicroSystem">
+  <meta property="og:description" content="An open-source microkernel OS written in Rust. Explore the desktop or boot it in QEMU.">
+  <meta property="og:image" content="https://samuelsupe.github.io/microsystem/assets/microsystem-vnc.png">
+  <link rel="icon" type="image/svg+xml" href="assets/mark.svg">
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <svg aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="mark" viewBox="0 0 34 28">
+      <path stroke="#95e4ff" stroke-width="5" stroke-linecap="round" d="M3 14v10m14-10v10m14-10v10"/>
+      <path stroke="currentColor" stroke-width="5" stroke-linecap="round" d="M10 4v20M24 4v20"/>
+    </symbol>
+    <symbol id="github" viewBox="0 0 24 24">
+      <path fill="currentColor" stroke="none" d="M12 .6a11.7 11.7 0 0 0-3.7 22.8c.58.1.8-.26.8-.57v-2.24c-3.27.71-3.95-1.38-3.95-1.38-.53-1.35-1.3-1.71-1.3-1.71-1.06-.73.09-.71.09-.71 1.18.08 1.8 1.21 1.8 1.21 1.04 1.79 2.73 1.27 3.4.97.11-.76.41-1.27.74-1.57-2.6-.3-5.33-1.3-5.33-5.78 0-1.28.45-2.32 1.2-3.14-.12-.3-.52-1.49.12-3.1 0 0 .99-.32 3.22 1.2a11.24 11.24 0 0 1 5.86 0c2.23-1.52 3.22-1.2 3.22-1.2.64 1.61.24 2.8.12 3.1a4.54 4.54 0 0 1 1.2 3.14c0 4.5-2.74 5.47-5.35 5.77.43.37.8 1.08.8 2.18v3.25c0 .31.21.68.81.56A11.7 11.7 0 0 0 12 .6Z"/>
+    </symbol>
+    <symbol id="globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.3" ry="9.5"/><path d="M3 12h18"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+    <symbol id="prompt" viewBox="0 0 24 24"><path d="m4 5 7 7-7 7m9 0h8" stroke-width="2.3"/></symbol>
+    <symbol id="screen" viewBox="0 0 24 24"><rect x="2" y="3.5" width="20" height="13.8" rx="2.4"/><path d="M12 17.5v3M8 21h8"/></symbol>
+    <symbol id="sun" viewBox="0 0 24 24"><path d="M2 17h20M5 21h14M5.5 17a6.5 6.5 0 0 1 13 0M12 3v3M3 7l2.2 2.2M21 7l-2.2 2.2"/></symbol>
+    <symbol id="moon" viewBox="0 0 24 24"><path d="M20.9 14.1A9.2 9.2 0 0 1 9.9 3a9.3 9.3 0 1 0 11 11.1Z"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M3.5 15.5v3a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6m0 6v6h-6m-6 0H3v-6"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="menu" viewBox="0 0 24 24"><path d="M2 7.5h20M2 16.5h20"/></symbol>
+    <symbol id="copy-icon" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+  </svg>
+  <main>
+    <section class="hero" id="home">
+      <picture class="landscape">
+        <source media="(max-aspect-ratio: 1/1)" srcset="assets/sunset-mobile.webp">
+        <img src="assets/sunset.webp" alt="" width="1344" height="560" fetchpriority="high">
+      </picture>
+      <div class="sky" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
+      <header class="mast frame">
+        <a class="brand" href="#home"><svg aria-hidden="true"><use href="#mark"/></svg>MicroSystem</a>
+        <nav id="nav" aria-label="主导航" data-label="Main navigation">
+          <a href="#desktop" data-en="Desktop">图形桌面</a>
+          <a href="#architecture" data-en="Architecture">系统架构</a>
+          <a href="#start" data-en="Quick start">快速开始</a>
+          <a class="readme" href="https://github.com/SamuelSupe/microsystem/blob/main/README.zh-CN.md"><span data-en="Docs">文档</span><svg class="tiny"><use href="#external"/></svg></a>
+        </nav>
+        <div class="utilities">
+          <a class="language" href="?lang=en" lang="en" hreflang="en"><svg><use href="#globe"/></svg>EN</a>
+          <a class="repo" href="https://github.com/SamuelSupe/microsystem" aria-label="GitHub"><svg><use href="#github"/></svg><span>GitHub</span></a>
+          <button class="menu" aria-expanded="false" aria-controls="nav" aria-label="切换导航" data-label="Toggle menu"><svg><use href="#menu"/></svg></button>
+        </div>
+      </header>
+      <div class="intro">
+        <h1>MicroSystem</h1>
+        <p data-en="An open-source microkernel OS, built from scratch in Rust.">用 Rust 从零构建的开源微内核操作系统</p>
+        <div class="actions">
+          <a class="button primary" href="#start"><svg><use href="#prompt"/></svg><span data-en="Quick start">快速开始</span></a>
+          <a class="button glass" href="#desktop"><svg><use href="#screen"/></svg><span data-en="View desktop">预览桌面</span></a>
+        </div>
+      </div>
+      <div class="horizon frame">
+        <a class="release" href="https://github.com/SamuelSupe/microsystem/releases/tag/v0.1.0"><i></i>v0.1.0 <svg class="tiny"><use href="#external"/></svg></a>
+        <a class="down" href="#desktop" aria-label="向下浏览" data-label="Scroll down"><svg><use href="#chevron"/></svg></a>
+        <div class="scenery">
+          <div class="switch" role="group" aria-label="首屏插画" data-label="Cover art">
+            <button data-scene="sunset" aria-pressed="true" aria-label="日落" data-label="Sunset"><svg><use href="#sun"/></svg></button>
+            <button data-scene="moonrise" aria-pressed="false" aria-label="月夜" data-label="Moonrise"><svg><use href="#moon"/></svg></button>
+          </div>
+          <a id="wallpaper" href="assets/sunset.webp" download="MicroSystem-sunset.webp" aria-label="下载官网壁纸" data-label="Download wallpaper"><svg><use href="#download"/></svg></a>
+        </div>
+      </div>
+    </section>
+
+    <section class="band content desktop" id="desktop">
+      <div class="description">
+        <div class="label">01 <i></i> Desktop</div>
+        <h2 data-en="Inside the desktop">桌面实景</h2>
+        <p data-en="From the mountains on the wallpaper to the live charts, MicroSystem draws every pixel. These screenshots come directly from a desktop running in QEMU.">从山湖壁纸到实时图表，每个像素都由 MicroSystem 绘制。这三张截图采自运行在 QEMU 中的桌面。</p>
+        <div class="views" role="group" aria-label="桌面截图" data-label="Desktop screenshots">
+          <button data-view="vnc" aria-pressed="true" data-en="Workspace">工作区</button>
+          <button data-view="reader" aria-pressed="false" data-en="Reader">阅读器</button>
+          <button data-view="pinyin" aria-pressed="false" data-en="Pinyin input">拼音输入</button>
+        </div>
+        <div class="captions" aria-live="polite">
+          <p data-en="Run commands in Terminal, browse Mica scripts in Files and track memory and IPC calls in Monitor.">在终端运行命令，在文件管理器预览 Mica 脚本，同时查看内存占用和 IPC 调用次数。</p>
+          <p hidden data-en="The Reader app is a Mica script. Fetch a page over HTTP or HTTPS and save the response to MFS1.">用 Mica 编写的阅读器可以通过 HTTP 或 HTTPS 获取网页，并把响应保存到 MFS1 文件系统。</p>
+          <p hidden data-en="Press Ctrl + Space in a Mica text field to compose Chinese text. The clipboard also works across app windows.">在 Mica 输入框内按 Ctrl + Space 切换拼音输入。多个应用窗口之间可以通过剪贴板传递文本。</p>
+        </div>
+        <a class="textlink" href="https://github.com/SamuelSupe/microsystem/blob/main/docs/gui.md"><span data-en="Desktop guide">桌面指南</span><svg><use href="#external"/></svg></a>
+      </div>
+      <button class="preview" aria-haspopup="dialog" aria-label="放大截图" data-label="Enlarge screenshot">
+        <img src="assets/microsystem-vnc.png" width="1024" height="768" alt="MicroSystem 工作区">
+        <span><svg><use href="#expand"/></svg></span>
+      </button>
+      <dialog aria-labelledby="slide-title">
+        <div class="viewer">
+          <div class="viewer-top">
+            <strong id="slide-title"></strong>
+            <a class="original" href="assets/microsystem-vnc.png" target="_blank" rel="noopener" aria-label="打开原图" data-label="Open original image">1024 × 768 <svg class="tiny"><use href="#external"/></svg></a>
+            <button aria-label="关闭" data-label="Close" id="dismiss" autofocus><svg><use href="#close"/></svg></button>
+          </div>
+          <img width="1024" height="768" alt="">
+          <div class="viewer-bottom">
+            <button aria-label="上一张" data-label="Previous" id="previous"><svg><use href="#arrow"/></svg></button>
+            <span aria-live="polite"></span>
+            <button aria-label="下一张" data-label="Next" id="next"><svg><use href="#arrow"/></svg></button>
+          </div>
+        </div>
+      </dialog>
+    </section>
+
+    <section class="band content architecture" id="architecture">
+      <div class="description">
+        <div class="label">02 <i></i> Architecture</div>
+        <h2 data-en="A small core by design">微内核与用户态服务</h2>
+        <p data-en="MicroSystem is a research OS built with AI assistance. Its Rust microkernel handles scheduling, isolation and IPC. Files, networking and windows run in separate processes.">MicroSystem 是在 AI 辅助下开发的研究型操作系统。Rust 微内核负责调度、隔离和进程间通信，文件、网络和窗口由独立的用户态进程管理。</p>
+        <div class="layers">
+          <details name="layer">
+            <summary><span data-en="Applications &amp; Mica">应用与 Mica 脚本</span></summary>
+            <p data-en="Mica scripts request access to windows, files and the network through brokers. Each script can use only the capabilities granted at launch.">Mica 脚本通过代理请求创建窗口、读写文件或访问网络。每个脚本只能使用启动时被授予的能力。</p>
+          </details>
+          <details name="layer">
+            <summary><span data-en="User-space services">用户态服务</span></summary>
+            <p data-en="The desktop and shell use the same MFS1 volumes. The SQL service commits snapshots to MFS1, and init restarts dependent services in order.">桌面与串口共用 MFS1 卷。SQL 服务将快照写入 MFS1，存储服务重启后，init 会按依赖顺序恢复相关服务。</p>
+          </details>
+          <details name="layer" open>
+            <summary><span data-en="Rust microkernel">Rust 微内核</span></summary>
+            <p data-en="The kernel separates address spaces, schedules threads and checks which IPC endpoints a process may use. Apps draw through windowd without direct GPU access.">内核隔离地址空间、调度线程，并检查进程能使用哪些通信端点。应用通过 windowd 绘制窗口，无需直接操作显卡。</p>
+          </details>
+          <details name="layer">
+            <summary><span data-en="Three QEMU targets">三种 QEMU 硬件配置</span></summary>
+            <p data-en="AArch64 and RV64GC boot on virt. x86_64 uses Q35 and a Multiboot2 ISO. Each configuration has two virtual CPUs and 256 MiB of RAM.">AArch64 和 RV64GC 在 virt 上启动，x86_64 使用 Q35 和 Multiboot2 镜像。每种配置均有两个虚拟 CPU 和 256 MiB 内存。</p>
+          </details>
+        </div>
+        <a class="textlink" href="https://github.com/SamuelSupe/microsystem/blob/main/docs/architecture.md"><span data-en="Read the architecture guide">阅读架构文档</span><svg><use href="#external"/></svg></a>
+      </div>
+      <div class="stack" aria-hidden="true">
+        <svg viewBox="0 0 520 464" fill="none">
+          <defs>
+            <pattern id="grid" width="32" height="16" patternUnits="userSpaceOnUse"><path d="M0 0 32 16M32 0 0 16" stroke="#7792dd" opacity=".2" stroke-width=".6"/></pattern>
+            <radialGradient id="fade"><stop offset=".4" stop-color="white"/><stop offset="1" stop-color="black"/></radialGradient>
+            <mask id="vignette"><rect width="520" height="464" fill="url(#fade)"/></mask>
+            <linearGradient id="panel" x2="0" y2="1"><stop stop-color="#2f417d"/><stop offset="1" stop-color="#142047"/></linearGradient>
+            <g id="slab" stroke="currentColor" stroke-linejoin="round">
+              <path d="M67 112v12q0 5 8 9l169 84q16 8 32 0l169-84q8-4 8-9v-12" fill="#0a173a"/>
+              <path d="M75 103 244 19q16-8 32 0l169 84q17 9 0 18l-169 84q-16 8-32 0L75 121q-17-9 0-18Z" fill="url(#panel)"/>
+              <path d="M75 103 244 19q16-8 32 0l169 84q17 9 0 18l-169 84q-16 8-32 0L75 121q-17-9 0-18Z" fill="currentColor" opacity=".14"/>
+              <path d="m91 112 169-84 169 84-169 84Z" opacity=".63"/>
+              <path d="m100 138 32 16m7 3 4 2m7 4 4 2" stroke-width="3"/>
+              <path d="m352 172 58-29" stroke-width="3" stroke-dasharray="2 4"/>
+            </g>
+            <g id="trace">
+              <path d="M91 0h62m-55 7h40m-40-14h40m-57 21h20l13 7m-32-35h20l13-7"/>
+              <ellipse cx="115" cy="21" rx="3" ry="1.6"/><ellipse cx="115" cy="-21" rx="3" ry="1.6"/>
+            </g>
+          </defs>
+          <rect width="520" height="464" fill="url(#grid)" mask="url(#vignette)"/>
+          <g class="slice" data-layer="3" transform="translate(0 231)">
+            <use href="#slab"/>
+            <g fill="currentColor" opacity=".8"><path d="m122 117 23-11 68 34-23 11zm77 38 23-11 40 20-23 11zM294 157l87-43 13 6-87 43z"/></g>
+          </g>
+          <g class="slice selected" data-layer="2" transform="translate(0 157)">
+            <use href="#slab"/>
+            <g stroke="currentColor" stroke-width="1.5" transform="translate(260 112)">
+              <path d="m-84 0 84-42L84 0 0 42Z" fill="currentColor" fill-opacity=".4"/>
+              <use href="#trace"/><use href="#trace" transform="scale(-1 1)"/>
+              <path d="m-45 14-27 14-25 0m64-8-21 11v12m31-20-20 10v14m31-20-19 10v15m28-22-16 9v16m54-35 21 11v12m-31-20 20 10v14M12 27l19 10v15M3 30l16 9v16"/>
+            </g>
+          </g>
+          <g class="slice" data-layer="1" transform="translate(0 83)">
+            <use href="#slab"/>
+            <path d="m128 116 54-27 42 21-54 27zm52 26 54-27 42 21-54 27zm52 26 54-27 42 21-54 27zm63-32 54-27 42 21-54 27Z" transform="translate(0 -8)" fill="currentColor" opacity=".8"/>
+          </g>
+          <g class="slice" data-layer="0" transform="translate(0 9)">
+            <use href="#slab"/>
+            <g transform="matrix(1 .5 -1 .5 260 55)" stroke="currentColor" stroke-width="2">
+              <rect width="112" height="112" rx="11" stroke-width="1.5"/>
+              <path d="M0 25h112M10 13h5m6 0h5m6 0h5" stroke-width="3"/>
+              <path d="m28 50 19 18-19 18m27 0h28" stroke-width="7"/>
+            </g>
+          </g>
+        </svg>
+      </div>
+    </section>
+
+    <section class="band content start" id="start">
+      <div class="description">
+        <div class="label">03 <i></i> Quick start</div>
+        <h2 data-en="Boot in QEMU">在 QEMU 中启动</h2>
+        <p data-en="Install Git and Make, then start OrbStack. With Docker set to the orbstack context, choose a target and run the commands. The project builds its own Rust toolchain image.">安装 Git 和 Make，启动 OrbStack 并确认 Docker 使用 orbstack 上下文。选择目标架构后运行命令，项目会自动构建包含 Rust 工具链的镜像。</p>
+        <a class="textlink" href="https://github.com/SamuelSupe/microsystem/blob/main/docs/runbook.md#build-and-run"><span data-en="Build and run guide">构建与运行手册</span><svg><use href="#external"/></svg></a>
+      </div>
+      <div class="commands">
+        <div class="targets" role="group" aria-label="目标架构" data-label="Architecture">
+          <button data-arch="aarch64" aria-pressed="true">AArch64</button>
+          <button data-arch="riscv64" aria-pressed="false">RV64GC</button>
+          <button data-arch="x86_64" aria-pressed="false">x86_64</button>
+        </div>
+        <div class="terminal">
+          <div class="bar">
+            <div role="group" aria-label="启动方式" data-label="Boot mode">
+              <button data-mode="gui" aria-pressed="true" data-en="Desktop">图形桌面</button>
+              <button data-mode="run" aria-pressed="false" data-en="Serial shell">串口终端</button>
+            </div>
+            <button id="copy"><svg><use href="#copy-icon"/></svg><span aria-live="polite" data-en="Copy">复制</span></button>
+          </div>
+          <pre><code id="code">git clone https://github.com/<wbr>SamuelSupe/microsystem.git
+cd microsystem
+<span id="make">make gui</span></code></pre>
+        </div>
+        <p class="hint" data-en="Once QEMU starts, connect with a VNC client at 127.0.0.1:5900.">QEMU 启动后，用 VNC 客户端连接 127.0.0.1:5900。</p>
+        <p class="hint" hidden data-en="Wait for the micro&gt; prompt, then enter help to list commands.">等待串口显示 micro&gt; 提示符，输入 help 查看命令。</p>
+      </div>
+    </section>
+  </main>
+  <footer class="content">
+    <a class="brand" href="#home"><svg aria-hidden="true"><use href="#mark"/></svg>MicroSystem</a>
+    <a href="https://github.com/SamuelSupe/microsystem/blob/main/LICENSE">MIT License</a>
+    <a href="https://github.com/SamuelSupe/microsystem/releases" data-en="Releases">版本记录</a>
+    <a href="https://github.com/SamuelSupe/microsystem">GitHub <svg class="tiny"><use href="#external"/></svg></a>
+    <a class="up" href="#home" aria-label="返回顶部" data-label="Back to top"><svg><use href="#arrow"/></svg></a>
+  </footer>
+</body>
+</html>
