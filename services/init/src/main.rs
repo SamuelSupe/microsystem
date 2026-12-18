@@ -188,11 +188,18 @@ pub extern "C" fn _start() -> ! {
             next_cleanup = now.saturating_add(100_000_000);
             gui_endpoint::retry_retired();
         }
-        reap_script_sessions(now, check_close);
+        let scripts_active = reap_script_sessions(now, check_close);
         if active {
             let _ = microsystem_user_rt::yield_now();
         } else {
-            let _ = microsystem_user_rt::ipc_wait_until(now.saturating_add(2_000_000));
+            // IPC wakes init directly. Only live scripts need frequent exit checks.
+            let mut deadline = next_cleanup
+                .min(supervisor.next_poll)
+                .min(identities.next_poll);
+            if scripts_active {
+                deadline = deadline.min(now.saturating_add(2_000_000));
+            }
+            let _ = microsystem_user_rt::ipc_wait_until(deadline);
         }
     }
 }
@@ -1614,11 +1621,13 @@ fn identify_desktop_application(region: CapHandle) -> Option<gui::Application> {
     application
 }
 
-fn reap_script_sessions(now: u64, check_close: bool) {
+fn reap_script_sessions(now: u64, check_close: bool) -> bool {
+    let mut active = false;
     for slot in 0..process::MAX_APPLICATIONS {
         if SCRIPT_TOKENS[slot].load(Ordering::Acquire) == 0 {
             continue;
         }
+        active = true;
         let pid = process::FIRST_APPLICATION_PID + slot as u64;
         match microsystem_user_rt::thread_status(pid) {
             Ok((false, _)) | Err(Status::NotFound) => {
@@ -1659,6 +1668,7 @@ fn reap_script_sessions(now: u64, check_close: bool) {
             let _ = microsystem_user_rt::thread_kill(pid, -15);
         }
     }
+    active
 }
 
 fn inspect_script_permissions(region: CapHandle) -> Result<(bool, bool, bool, u64), Status> {

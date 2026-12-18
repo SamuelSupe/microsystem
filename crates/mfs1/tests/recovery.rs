@@ -1060,6 +1060,126 @@ fn legacy_zero_feature_superblocks_mount_and_gc_upgrades_layout_feature() {
 }
 
 #[test]
+fn buffered_overwrites_keep_only_the_last_version_without_crossing_fsync() {
+    let disk = MemDisk::new(BLOCKS);
+    let mut fs = format(disk.clone()).unwrap();
+    fs.set_timestamp(1);
+    fs.put("/hot", b"initial").unwrap();
+    let mut attrs = fs.attributes("/hot").unwrap();
+    attrs.uid = 42;
+    attrs.mode = 0o600;
+    fs.set_attributes("/hot", attrs).unwrap();
+    for revision in 2..=129 {
+        fs.set_timestamp(revision);
+        fs.put("/hot", &[revision as u8; BLOCK_SIZE]).unwrap();
+    }
+    fs.put("/barrier", b"published").unwrap();
+    fs.put("/hot", b"later").unwrap();
+    disk.fail_next_write();
+    assert_eq!(fs.fsync("/barrier"), Err(Error::Io));
+    let writes = disk.state.lock().unwrap().writes;
+    fs.fsync("/barrier").unwrap();
+    let written = disk.state.lock().unwrap().writes - writes;
+    assert_eq!(fs.read("/hot").unwrap(), b"later");
+    let durable = FileSystem::mount(disk.clone()).unwrap();
+    assert_eq!(durable.read("/hot").unwrap(), [129; BLOCK_SIZE]);
+    let attrs = durable.attributes("/hot").unwrap();
+    assert_eq!(
+        (attrs.created, attrs.modified, attrs.uid, attrs.mode),
+        (1, 129, 42, 0o600)
+    );
+    fs.sync().unwrap();
+    assert_eq!(
+        FileSystem::mount(disk).unwrap().read("/hot").unwrap(),
+        b"later"
+    );
+    assert!(
+        written <= 8,
+        "128 overwrites and a barrier wrote {written} blocks"
+    );
+}
+
+#[test]
+fn contiguous_range_batch_preserves_overlaps_and_limits_block_writes() {
+    let disk = MemDisk::new(BLOCKS);
+    let mut fs = format(disk.clone()).unwrap();
+    fs.put("/image", b"prefix").unwrap();
+    fs.sync().unwrap();
+    let writes = disk.state.lock().unwrap().writes;
+    let mut expected = b"prefix".to_vec();
+    let mut ranges = Vec::new();
+    for byte in 0..16 {
+        expected.extend_from_slice(&vec![byte; BLOCK_SIZE]);
+    }
+    for (index, page) in expected[6..].chunks_exact(BLOCK_SIZE).enumerate() {
+        ranges.push((6 + index * BLOCK_SIZE, page));
+    }
+    ranges.push((BLOCK_SIZE + 4, b"overlap"));
+    fs.write_ranges("/image", &ranges).unwrap();
+    let written = disk.state.lock().unwrap().writes - writes;
+    expected[BLOCK_SIZE + 4..BLOCK_SIZE + 11].copy_from_slice(b"overlap");
+    assert_eq!(
+        FileSystem::mount(disk).unwrap().read("/image").unwrap(),
+        expected
+    );
+    assert!(
+        written <= 22,
+        "16 adjacent pages and an overlap wrote {written} blocks"
+    );
+}
+
+#[test]
+fn directory_rename_checks_descendant_lengths_before_publication() {
+    let disk = MemDisk::new(BLOCKS);
+    let mut fs = format(disk.clone()).unwrap();
+    let leaf = "x".repeat(250);
+    fs.mkdir("/a").unwrap();
+    fs.put(&format!("/a/{leaf}"), b"content").unwrap();
+    assert_eq!(fs.rename("/a", "/long"), Err(Error::NameTooLong));
+    fs.rename("/a", "/abc").unwrap();
+    assert_eq!(fs.rename("/abc", "/long"), Err(Error::NameTooLong));
+    fs.sync().unwrap();
+    assert_eq!(fs.rename("/abc", "/long"), Err(Error::NameTooLong));
+    fs.gc().unwrap();
+    let mut restored = FileSystem::mount(disk.clone()).unwrap();
+    assert_eq!(restored.read(&format!("/abc/{leaf}")).unwrap(), b"content");
+    restored.rename("/abc", "/b").unwrap();
+    assert_eq!(restored.rename("/b", "/long"), Err(Error::NameTooLong));
+    restored.unlink(&format!("/b/{leaf}")).unwrap();
+    restored.rename("/b", "/long").unwrap();
+    restored.sync().unwrap();
+    assert!(
+        FileSystem::mount(disk)
+            .unwrap()
+            .list("/long")
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn long_buffered_rename_chain_resolves_on_a_service_sized_stack() {
+    let disk = MemDisk::new(BLOCKS);
+    let mut fs = format(disk).unwrap();
+    fs.set_timestamp(42);
+    fs.mkdir("/a").unwrap();
+    fs.put("/a/leaf", b"payload").unwrap();
+    std::thread::Builder::new()
+        .stack_size(64 * 1024)
+        .spawn(move || {
+            for _ in 0..512 {
+                fs.rename("/a", "/b").unwrap();
+                fs.rename("/b", "/a").unwrap();
+            }
+            assert_eq!(fs.read("/a/leaf").unwrap(), b"payload");
+            assert_eq!(fs.attributes("/a/leaf").unwrap().created, 42);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+#[test]
 fn range_write_cost_tracks_modified_bytes_and_survives_gc() {
     let disk = MemDisk::new(4096);
     let mut fs = format(disk.clone()).unwrap();

@@ -105,11 +105,43 @@ pub fn initialize(physical: usize) {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+const RX_EMPTY: u32 = 1 << 4;
+#[cfg(target_arch = "aarch64")]
+const INTERRUPT_MASK: usize = 0x38;
+#[cfg(target_arch = "aarch64")]
+const RX_TIMEOUT: u32 = 1 << 6;
+#[cfg(target_arch = "aarch64")]
+const RX_INTERRUPTS: u32 = (1 << 4) | RX_TIMEOUT;
+
+// A level interrupt would keep firing until the console drains the FIFO.
+#[cfg(target_arch = "aarch64")]
+pub fn mask_receive() {
+    const INTERRUPT_CLEAR: usize = 0x44;
+    let mask = Uart::read_reg(INTERRUPT_MASK);
+    Uart::write_reg(INTERRUPT_MASK, mask & !RX_INTERRUPTS);
+    Uart::write_reg(INTERRUPT_CLEAR, RX_TIMEOUT);
+}
+
+/// Arm before rechecking RXFE so a byte arriving after the console's last
+/// read cannot be missed. Only the console service consumes the FIFO.
+#[cfg(target_arch = "aarch64")]
+pub fn arm_receive() -> bool {
+    let mask = Uart::read_reg(INTERRUPT_MASK);
+    if mask & RX_INTERRUPTS != RX_INTERRUPTS {
+        Uart::write_reg(INTERRUPT_MASK, mask | RX_INTERRUPTS);
+    }
+    if Uart::read_reg(READY_OFFSET) & RX_EMPTY == 0 {
+        mask_receive();
+        return true;
+    }
+    false
+}
+
 // Switching FIFO mode clears the receive buffer. Keep any early input
 // intact, and configure the device only once, before the console runs.
 #[cfg(target_arch = "aarch64")]
 fn enable_receive_fifo() {
-    const RX_EMPTY: u32 = 1 << 4;
     const BUSY: u32 = 1 << 3;
     const LINE_CONTROL: usize = 0x2c;
     const FIFO_ENABLE: u32 = 1 << 4;

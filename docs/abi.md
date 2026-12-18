@@ -91,6 +91,15 @@ valid Unix time; otherwise `ClockRealtime` returns `NotSupported`.
 
 ## Asynchronous IPC and service recovery
 
+If a synchronous `IpcCall` cannot hand off directly, its endpoint queues
+the caller's task index in FIFO order. The queue has one slot per system
+task. Each blocked task can occupy at most one slot, with its message stored
+in the task's existing request buffer. A full queue returns `Busy`. Timeout
+or caller exit removes the entry without changing the order of survivors.
+Receive checks the deadline again before staging capability transfer and
+skips expired or undeliverable requests. Service exit wakes both queued
+callers and callers waiting for a reply with `Io`.
+
 `IpcTryRecv(endpoint, message)` has the same receive permissions, message
 validation and capability-transfer rules as `IpcRecv`. It returns `Busy` if
 there is no deliverable queued call and never parks the receiver. An untransferable
@@ -401,12 +410,19 @@ The fixed boot handles are:
 | `NETWORK_FILESYSTEM_FRAME` | 90/1 | network configuration payload frame | MFS/netd only |
 | `IDENTITY_SNAPSHOT` | 91/1 | atomic account/credential snapshot at 0x005d0000 | init write; core brokers readonly; no grant |
 | `IDENTITY_ENDPOINT` | 92/1 | account administration and SSH authorization | init read; shell/Terminal/SSHD write |
+| `CONSOLE_RX_NOTIFICATION` | 93/1 | optional AArch64 PL011 input readiness | serial shell `READ` only |
 | `GUI_CONFIG_ENDPOINT` | 54/1 | init↔windowd client registry | init `WRITE`; windowd `READ` |
 | `SCRIPT_GUI_COMMANDS` | 72/1 | 64 KiB GUI command FrameRegion | Mica GUI `READ|WRITE|MAP` |
 | `SCRIPT_GUI_EVENTS` | 73/1 | 4 KiB GUI event Frame | Mica GUI `READ|WRITE|MAP` |
 | `SCRIPT_GUI_ENDPOINT` | 74/1 | dedicated windowd endpoint | Mica GUI `WRITE` |
 | `GUI_DYNAMIC_ENDPOINT_BASE` | 75..82 | windowd endpoint slots | one slot per dynamic client |
 | `DATABASE_ENDPOINT` | 86/1 | resident `db` endpoint | shell `WRITE`; db `READ` |
+
+Bit 0 of `CONSOLE_RX_NOTIFICATION` tells the serial shell to retry its
+console read. Waiting arms the receive interrupt and checks the FIFO again.
+The notification can coalesce multiple bytes or be stale. The console service
+retains exclusive access to the input bytes. A missing handle or a timeout
+leaves the bounded polling path available.
 
 The Mica task itself receives the session region, notification,
 `FILESYSTEM_ENDPOINT` (write), `NETWORK_ENDPOINT` (write), `RANDOM_SOURCE`

@@ -11,6 +11,7 @@ static TIMER_INTERVAL: AtomicU64 = AtomicU64::new(0);
 static TIMER_FREQUENCY: AtomicU64 = AtomicU64::new(0);
 static TICKS: [AtomicU64; 2] = [AtomicU64::new(0), AtomicU64::new(0)];
 static DEVICE_IRQ: AtomicU32 = AtomicU32::new(u32::MAX);
+static CONSOLE_IRQ: AtomicU32 = AtomicU32::new(u32::MAX);
 static DEVICE_ISR: AtomicUsize = AtomicUsize::new(0);
 static DEVICE_INTERRUPTS: AtomicU64 = AtomicU64::new(0);
 
@@ -77,6 +78,9 @@ pub fn handle_irq(frame: &mut super::preempt::ExceptionFrame) {
         crate::service_runtime::on_timer(frame);
     } else if id == RESCHEDULE_SGI {
         crate::service_runtime::on_reschedule(frame);
+    } else if id == CONSOLE_IRQ.load(Ordering::Acquire) {
+        crate::uart::mask_receive();
+        crate::service_runtime::notify_console_rx();
     } else if id == DEVICE_IRQ.load(Ordering::Acquire) {
         let isr = DEVICE_ISR.load(Ordering::Acquire);
         if isr != 0 && unsafe { core::ptr::read_volatile(isr as *const u8) } != 0 {
@@ -102,9 +106,36 @@ pub fn send_reschedule(cpu: usize) {
 }
 
 pub fn bind_device_irq(gicd_physical: usize, irq: u32, isr: usize) -> Result<(), ()> {
-    if gicd_physical == 0 || !(32..1020).contains(&irq) || isr == 0 {
+    if gicd_physical == 0
+        || !(32..1020).contains(&irq)
+        || isr == 0
+        || irq == CONSOLE_IRQ.load(Ordering::Acquire)
+    {
         return Err(());
     }
+    configure_spi(gicd_physical, irq);
+    DEVICE_ISR.store(isr, Ordering::Release);
+    DEVICE_IRQ.store(irq, Ordering::Release);
+    enable_spi(gicd_physical, irq);
+    Ok(())
+}
+
+pub fn bind_console_irq(gicd_physical: usize, irq: u32) {
+    let lines = 32 * ((read32(KERNEL_OFFSET + gicd_physical + 4) & 31) + 1);
+    if !(32..lines.min(1020)).contains(&irq) {
+        return;
+    }
+    crate::uart::mask_receive();
+    configure_spi(gicd_physical, irq);
+    CONSOLE_IRQ.store(irq, Ordering::Release);
+    enable_spi(gicd_physical, irq);
+}
+
+pub fn console_irq_bound() -> bool {
+    CONSOLE_IRQ.load(Ordering::Acquire) != u32::MAX
+}
+
+fn configure_spi(gicd_physical: usize, irq: u32) {
     let distributor = KERNEL_OFFSET + gicd_physical;
     let bit = 1u32 << (irq % 32);
     let group = distributor + 0x80 + (irq as usize / 32) * 4;
@@ -115,11 +146,11 @@ pub fn bind_device_irq(gicd_physical: usize, irq: u32, isr: usize) -> Result<(),
     let shift = (irq % 16) * 2;
     write32(config, read32(config) & !(0b11 << shift));
     write64(distributor + 0x6000 + irq as usize * 8, 0);
+}
 
-    DEVICE_ISR.store(isr, Ordering::Release);
-    DEVICE_IRQ.store(irq, Ordering::Release);
-    write32(distributor + 0x100 + (irq as usize / 32) * 4, bit);
-    Ok(())
+fn enable_spi(gicd_physical: usize, irq: u32) {
+    let enable = KERNEL_OFFSET + gicd_physical + 0x100 + (irq as usize / 32) * 4;
+    write32(enable, 1 << (irq % 32));
 }
 
 pub fn device_interrupts() -> u64 {

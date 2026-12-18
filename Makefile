@@ -8,7 +8,8 @@ endif
 
 RUN = $(DOCKER) run --rm -e ARCH=$(ARCH) -e MICROSYSTEM_DISK_PATH -e MICROSYSTEM_CONTAINER=1 \
     -e MICROSYSTEM_DESKTOP_ROUNDS -e MICROSYSTEM_HOTPLUG_ROUNDS -e MICROSYSTEM_IDENTITY_ROUNDS \
-    -e MICROSYSTEM_SOAK_ROUNDS -e MICROSYSTEM_SOAK_PERIOD -e RUSTUP_TOOLCHAIN=1.97.1 \
+    -e MICROSYSTEM_SOAK_ROUNDS -e MICROSYSTEM_SOAK_PERIOD -e MICROSYSTEM_BENCH_SSH \
+    -e MICROSYSTEM_BENCH_WRITES -e RUSTUP_TOOLCHAIN=1.97.1 \
     -v $(CURDIR):/workspace -w /workspace $(IMAGE)
 
 .PHONY: image build run gui ssh test test-recovery test-flush test-perf test-soak test-desktop test-vfs test-network test-identity fsck clean

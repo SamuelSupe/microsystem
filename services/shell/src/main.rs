@@ -171,8 +171,17 @@ pub extern "C" fn _start() -> ! {
 }
 
 fn wait_for_input() {
+    // Keep polling as a backstop for a missing IRQ or a short FIFO fragment.
     let now = microsystem_user_rt::clock_now().unwrap_or(0);
-    let _ = microsystem_user_rt::sleep_until(now.saturating_add(2_000_000));
+    let deadline = now.saturating_add(2_000_000);
+    #[cfg(target_arch = "aarch64")]
+    if matches!(
+        microsystem_user_rt::notification_wait(boot_cap::CONSOLE_RX_NOTIFICATION, deadline),
+        Ok(_) | Err(Status::TimedOut)
+    ) {
+        return;
+    }
+    let _ = microsystem_user_rt::sleep_until(deadline);
 }
 
 fn print_prompt(_state: &ShellState) {
@@ -583,14 +592,13 @@ fn sleep_command(value: &str) {
         console_write(b"sleep: duration must be an integer followed by ns, us, ms, s, or m\n");
         return;
     };
-    let mut remaining = duration;
-    while remaining != 0 {
-        let chunk = remaining.min(1_000_000_000);
-        if time_request(time::Operation::Sleep, chunk).is_err() {
-            console_write(b"sleep: failed\n");
-            return;
-        }
-        remaining -= chunk;
+    // The TIME endpoint also serves process requests. Park only this shell.
+    if duration != 0
+        && microsystem_user_rt::clock_now()
+            .and_then(|now| microsystem_user_rt::sleep_until(now.saturating_add(duration)))
+            .is_err()
+    {
+        console_write(b"sleep: failed\n");
     }
 }
 
@@ -1514,7 +1522,8 @@ fn wait_process(pid: u64) -> Option<Message> {
         match reply.words[5] as i64 {
             0 => return Some(reply),
             value if value == microsystem_abi::Status::Busy as i64 => {
-                let _ = microsystem_user_rt::yield_now();
+                let now = microsystem_user_rt::clock_now().ok()?;
+                microsystem_user_rt::sleep_until(now.saturating_add(2_000_000)).ok()?;
             }
             _ => return None,
         }

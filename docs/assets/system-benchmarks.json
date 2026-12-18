@@ -1,0 +1,1084 @@
+{
+  "date": "2026-12-18",
+  "environment": {
+    "platform": "OrbStack Ubuntu",
+    "qemu": "10.1.0",
+    "tcg_thread": "multi",
+    "vcpus": 2,
+    "ram_mib": 256,
+    "disk_cache": "writeback",
+    "rust": "1.97.1"
+  },
+  "base_git": "27a8d771d10739c2a590b52836ab5906b94746e5",
+  "mfs1": {
+    "before": {
+      "overwrites_128_and_barrier_blocks": 392,
+      "contiguous_16_and_overlap_blocks": 36
+    },
+    "after": {
+      "overwrites_128_and_barrier_blocks": 7,
+      "contiguous_16_and_overlap_blocks": 21
+    }
+  },
+  "recovery": {
+    "aarch64": {
+      "kernel_sha256": "dafac0d51fa99df4f81a0bb7ee2cc0088e6af5517ddb968b57c10517c434528a",
+      "checks": {
+        "physical_oom_atomic": true,
+        "memory_reusable_after_pressure": true,
+        "native_install_update_rollback": true,
+        "native_corruption_rejected": true,
+        "async_cancel": true,
+        "terminal_reconnect": true,
+        "db_hold_resume": true,
+        "concurrent_uptime": true,
+        "wait_cancel": true,
+        "network_restart": true,
+        "storage_dependency_recovery": true,
+        "guest_exit": 0
+      },
+      "matrix": {
+        "workspace_passed": 151,
+        "qemu_passed": [
+          "smoke",
+          "powercut",
+          "gui",
+          "ssh",
+          "mica"
+        ],
+        "fault_injection": {
+          "transaction-records-written": "old",
+          "transaction-data-flushed": "old",
+          "transaction-superblock-written": "new",
+          "transaction-superblock-flushed": "new",
+          "gc-candidate-superblock-flushed": "gc-proof"
+        },
+        "fsck": "MFS1 clean generation=123 transactions=122 entries=35 used_blocks=1311"
+      }
+    },
+    "riscv64": {
+      "kernel_sha256": "8b7b4082d5c3744067e969b818e6816f0109fd94a8382955df5fdf1863540bef",
+      "checks": {
+        "physical_oom_atomic": true,
+        "memory_reusable_after_pressure": true,
+        "native_install_update_rollback": true,
+        "native_corruption_rejected": true,
+        "async_cancel": true,
+        "terminal_reconnect": true,
+        "db_hold_resume": true,
+        "concurrent_uptime": true,
+        "wait_cancel": true,
+        "network_restart": true,
+        "storage_dependency_recovery": true,
+        "guest_exit": 0
+      },
+      "matrix": {
+        "workspace_passed": 151,
+        "qemu_passed": [
+          "smoke",
+          "powercut",
+          "gui",
+          "ssh",
+          "mica"
+        ],
+        "fault_injection": {
+          "transaction-records-written": "old",
+          "transaction-data-flushed": "old",
+          "transaction-superblock-written": "new",
+          "transaction-superblock-flushed": "new",
+          "gc-candidate-superblock-flushed": "gc-proof"
+        },
+        "fsck": "MFS1 clean generation=125 transactions=124 entries=35 used_blocks=1272",
+        "preempted_init_resumed": true
+      }
+    },
+    "x86_64": {
+      "kernel_sha256": "788607baae9b3724c160cea9ce7f7e9c11e46304167a952baa8bfc1e34783235",
+      "checks": {
+        "physical_oom_atomic": true,
+        "memory_reusable_after_pressure": true,
+        "native_install_update_rollback": true,
+        "native_corruption_rejected": true,
+        "async_cancel": true,
+        "terminal_reconnect": true,
+        "db_hold_resume": true,
+        "concurrent_uptime": true,
+        "wait_cancel": true,
+        "network_restart": true,
+        "storage_dependency_recovery": true,
+        "guest_exit": 33
+      },
+      "matrix": {
+        "workspace_passed": 151,
+        "qemu_passed": [
+          "smoke",
+          "powercut",
+          "gui",
+          "ssh",
+          "mica"
+        ],
+        "fault_injection": {
+          "transaction-records-written": "old",
+          "transaction-data-flushed": "old",
+          "transaction-superblock-written": "new",
+          "transaction-superblock-flushed": "new",
+          "gc-candidate-superblock-flushed": "gc-proof"
+        },
+        "fsck": "MFS1 clean generation=121 transactions=120 entries=35 used_blocks=1266"
+      }
+    }
+  },
+  "aarch64_checks": {
+    "flush": {
+      "delayed_flushes": 2,
+      "delayed_fsync_seconds": 12.508,
+      "stalled_flush_seconds": 10.033,
+      "previous_commit_preserved": true,
+      "recovered_write": true
+    },
+    "vfs": {
+      "multiple_volumes": true,
+      "prefix_isolation": true,
+      "cross_volume_rename_rejected": true,
+      "backing_image_protected": true,
+      "metadata_persisted": true,
+      "readonly_persisted": true,
+      "restart_rounds": 3,
+      "mounted_block_restart_seconds": 2.544,
+      "guest_exit": 0
+    },
+    "network": {
+      "dhcp_interfaces": 2,
+      "ipv6_slaac": true,
+      "ipv6_tcp": true,
+      "ipv6_udp": true,
+      "ipv6_dns": true,
+      "stale_handles_rejected": true,
+      "static_config_persisted": true,
+      "multiple_routes": true,
+      "link_failover": true,
+      "invalid_gateway_rejected": true,
+      "device_hotplug": true,
+      "device_remove": true,
+      "hotplug_rounds": 12,
+      "tcg_thread": "multi",
+      "guest_exit": 0
+    },
+    "identity": {
+      "accounts_persisted": true,
+      "roles_enforced": true,
+      "private_file_denied": true,
+      "disabled_account_denied": true,
+      "key_revocation": true,
+      "live_session_revoked": true,
+      "host_key_rotation": true,
+      "fresh_session_survived_restart_poll": true,
+      "filesystem_recovery": true,
+      "audit_persisted": true,
+      "cold_boots": 2,
+      "ssh_reconnect_rounds": 36,
+      "guest_exit": 0
+    },
+    "desktop": {
+      "multiple_windows": true,
+      "window_quota_reuse": true,
+      "cross_window_widgets_rejected": true,
+      "clipboard": true,
+      "pinyin_composition": true,
+      "utf8_editing": true,
+      "click_and_select_batch": true,
+      "rounds": 5,
+      "guest_exit": 0
+    },
+    "soak": {
+      "soak_rounds": 64,
+      "file_native_network_lifecycles": true,
+      "sshd_online_after_each_restart": true,
+      "memory_drift_pages": 0,
+      "guest_exit": 0,
+      "min_free_frames": 41880,
+      "max_free_frames": 41880,
+      "round_seconds": [0.656, 0.658, 0.609, 0.711, 0.659, 0.657, 0.811, 0.858, 0.709, 0.659, 0.705, 0.758, 0.712, 0.762, 0.654, 0.654, 0.705, 0.654, 0.756, 0.759, 0.665, 0.663, 0.665, 0.712, 0.713, 0.71, 0.72, 0.716, 0.669, 0.775, 0.668, 0.76, 0.709, 0.709, 0.665, 0.663, 0.658, 0.764, 0.661, 0.615, 0.711, 0.661, 0.661, 0.764, 0.66, 0.663, 0.716, 0.717, 0.658, 0.664, 0.661, 0.712, 0.666, 0.664, 0.661, 0.66, 0.613, 0.669, 0.674, 0.711, 0.708, 0.662, 0.614, 0.676]
+    }
+  },
+  "paired": {
+    "arch": "aarch64",
+    "seed_sha256": "4dbb52fe1cb2a5c72a7be69f176de8d16e1e0fa5001199b3c17958206ae1320f",
+    "kernel_sha256": {
+      "baseline": "00df98af785825457f5ba684b871bd6fe87db2cab16c7e20aa27e800ab39087d",
+      "final": "dafac0d51fa99df4f81a0bb7ee2cc0088e6af5517ddb968b57c10517c434528a"
+    },
+    "runs": [
+      {
+        "version": "baseline",
+        "desktop-ready": {
+          "elapsed_seconds": 1.332
+        },
+        "online": {
+          "seconds": 1.332,
+          "switches": 19943,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 372.9,
+          "qemu_cpu_percent": 7.98,
+          "sample_seconds": 3.006,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 12269.5,
+          "qemu_cpu_percent": 102.47,
+          "sample_seconds": 3.006,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [28.16, 29.25, 30.73, 30.48, 36.38, 33.87, 30.04, 26.91, 35.7, 28.4, 35.08, 30.3, 40.31, 28.03, 31.13, 29.15]
+        },
+        "write-fsync": {
+          "milliseconds": [17.29, 21.65, 22.93, 22.16, 27.12, 18.06, 16.75, 11.42],
+          "readbacks": 8
+        },
+        "recovery": {
+          "mfs_seconds": 2.097,
+          "gui_seconds": 2.253,
+          "readback": "proof-7-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "final",
+        "desktop-ready": {
+          "elapsed_seconds": 1.451
+        },
+        "online": {
+          "seconds": 1.451,
+          "switches": 16250,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 233.2,
+          "qemu_cpu_percent": 4.98,
+          "sample_seconds": 3.01,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 264.0,
+          "qemu_cpu_percent": 5.65,
+          "sample_seconds": 3.008,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [18.25, 14.81, 10.92, 16.49, 23.74, 27.57, 17.81, 18.33, 30.48, 22.86, 29.73, 19.41, 40.63, 35.56, 31.85, 26.76]
+        },
+        "write-fsync": {
+          "milliseconds": [15.72, 15.53, 21.48, 25.87, 15.66, 20.66, 21.1, 16.43],
+          "readbacks": 8
+        },
+        "recovery": {
+          "mfs_seconds": 2.031,
+          "gui_seconds": 2.193,
+          "readback": "proof-7-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "final",
+        "desktop-ready": {
+          "elapsed_seconds": 1.307
+        },
+        "online": {
+          "seconds": 1.307,
+          "switches": 16579,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 233.5,
+          "qemu_cpu_percent": 6.32,
+          "sample_seconds": 3.006,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 285.9,
+          "qemu_cpu_percent": 5.98,
+          "sample_seconds": 3.008,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [10.78, 21.91, 34.72, 21.48, 18.76, 14.56, 21.43, 12.15, 11.05, 24.43, 30.84, 24.12, 10.19, 20.72, 16.9, 46.06]
+        },
+        "write-fsync": {
+          "milliseconds": [18.65, 20.57, 15.48, 21.88, 24.78, 27.89, 30.86, 28.77],
+          "readbacks": 8
+        },
+        "recovery": {
+          "mfs_seconds": 1.845,
+          "gui_seconds": 2.037,
+          "readback": "proof-7-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "baseline",
+        "desktop-ready": {
+          "elapsed_seconds": 1.687
+        },
+        "online": {
+          "seconds": 1.687,
+          "switches": 18110,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 338.8,
+          "qemu_cpu_percent": 11.6,
+          "sample_seconds": 3.017,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 12764.6,
+          "qemu_cpu_percent": 101.15,
+          "sample_seconds": 3.005,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [36.03, 23.5, 23.95, 25.85, 26.8, 31.06, 34.67, 22.59, 35.2, 30.42, 20.71, 37.17, 23.97, 28.25, 26.2, 37.89]
+        },
+        "write-fsync": {
+          "milliseconds": [44.84, 18.0, 17.97, 18.15, 25.27, 24.63, 18.27, 31.48],
+          "readbacks": 8
+        },
+        "recovery": {
+          "mfs_seconds": 2.018,
+          "gui_seconds": 2.187,
+          "readback": "proof-7-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "baseline",
+        "desktop-ready": {
+          "elapsed_seconds": 1.272
+        },
+        "online": {
+          "seconds": 1.272,
+          "switches": 17049,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 345.8,
+          "qemu_cpu_percent": 6.97,
+          "sample_seconds": 3.014,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 13060.7,
+          "qemu_cpu_percent": 101.14,
+          "sample_seconds": 3.006,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [23.02, 27.48, 22.33, 20.75, 25.15, 42.55, 41.54, 24.13, 21.77, 21.08, 21.06, 30.25, 21.17, 55.48, 31.24, 24.17]
+        },
+        "write-fsync": {
+          "milliseconds": [25.49, 18.57, 34.13, 26.85, 19.05, 26.95, 31.9, 19.18],
+          "readbacks": 8
+        },
+        "recovery": {
+          "mfs_seconds": 1.931,
+          "gui_seconds": 2.109,
+          "readback": "proof-7-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "final",
+        "desktop-ready": {
+          "elapsed_seconds": 1.184
+        },
+        "online": {
+          "seconds": 1.184,
+          "switches": 17010,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 234.4,
+          "qemu_cpu_percent": 6.98,
+          "sample_seconds": 3.008,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 277.0,
+          "qemu_cpu_percent": 7.65,
+          "sample_seconds": 3.007,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [12.15, 58.79, 16.99, 16.14, 5.69, 6.98, 5.09, 15.07, 4.55, 17.45, 13.88, 16.01, 13.82, 34.31, 6.42, 3.55]
+        },
+        "write-fsync": {
+          "milliseconds": [17.21, 10.97, 17.33, 24.79, 11.29, 18.37, 65.77, 7.89],
+          "readbacks": 8
+        },
+        "recovery": {
+          "mfs_seconds": 1.872,
+          "gui_seconds": 2.061,
+          "readback": "proof-7-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "final",
+        "desktop-ready": {
+          "elapsed_seconds": 1.219
+        },
+        "online": {
+          "seconds": 1.219,
+          "switches": 17043,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 220.9,
+          "qemu_cpu_percent": 12.27,
+          "sample_seconds": 3.015,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 244.4,
+          "qemu_cpu_percent": 14.3,
+          "sample_seconds": 3.007,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [23.73, 9.96, 26.67, 17.79, 27.09, 17.56, 15.89, 29.55, 24.13, 14.86, 17.27, 18.36, 8.01, 16.66, 11.5, 23.41]
+        },
+        "write-fsync": {
+          "milliseconds": [104.43, 18.26, 12.39, 32.77, 18.22, 12.06, 15.45, 20.27],
+          "readbacks": 8
+        },
+        "recovery": {
+          "mfs_seconds": 1.918,
+          "gui_seconds": 2.112,
+          "readback": "proof-7-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "baseline",
+        "desktop-ready": {
+          "elapsed_seconds": 1.31
+        },
+        "online": {
+          "seconds": 1.31,
+          "switches": 16627,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 330.3,
+          "qemu_cpu_percent": 11.63,
+          "sample_seconds": 3.009,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 13518.6,
+          "qemu_cpu_percent": 101.76,
+          "sample_seconds": 3.007,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [41.44, 38.53, 28.45, 21.13, 27.4, 24.48, 23.58, 34.31, 25.43, 35.4, 31.28, 41.16, 21.06, 21.06, 37.6, 41.34]
+        },
+        "write-fsync": {
+          "milliseconds": [19.7, 20.45, 25.31, 18.96, 12.89, 18.59, 12.16, 21.27],
+          "readbacks": 8
+        },
+        "recovery": {
+          "mfs_seconds": 1.863,
+          "gui_seconds": 2.067,
+          "readback": "proof-7-ok",
+          "guest_exit": 0
+        }
+      }
+    ],
+    "extended_runs": [
+      {
+        "version": "final",
+        "desktop-ready": {
+          "elapsed_seconds": 1.295
+        },
+        "online": {
+          "seconds": 1.295,
+          "switches": 16261,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 203.0,
+          "qemu_cpu_percent": 12.29,
+          "sample_seconds": 3.01,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 249.6,
+          "qemu_cpu_percent": 12.94,
+          "sample_seconds": 3.013,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [18.32, 27.62, 19.57, 15.89, 11.81, 14.65, 25.07, 22.15, 22.9, 10.3, 12.8, 10.56, 15.63, 11.95, 10.03, 14.02]
+        },
+        "write-fsync": {
+          "milliseconds": [33.59, 11.82, 11.98, 23.2, 28.06, 23.34, 31.41, 17.84, 19.74, 29.62, 32.15, 25.08, 11.26, 11.65, 17.42, 18.42, 21.46, 20.84, 18.18, 18.32, 13.44, 23.12, 17.16, 17.67, 12.54, 20.21, 23.01, 17.62, 17.34, 20.61, 18.5, 12.55, 17.44, 18.73, 23.58, 25.19, 11.4, 19.26, 16.04, 18.25, 24.38, 24.32, 17.45, 23.82, 11.68, 18.29, 18.98, 12.4, 27.03, 19.41, 12.74, 25.37, 18.92, 26.31, 19.06, 24.68, 25.55, 20.83, 17.92, 17.96, 12.26, 12.12, 12.69, 17.63, 18.86, 11.0, 24.41, 11.75, 20.83, 22.95, 17.01, 22.24, 20.76, 24.66, 12.84, 17.99, 13.74, 13.58, 11.68, 21.64, 17.82, 23.94, 24.47, 15.59, 18.31, 11.97, 26.95, 24.68, 20.16, 20.25, 17.55, 12.26, 12.77, 12.55, 23.13, 25.68, 12.7, 19.43, 17.9, 23.99, 13.8, 12.47, 12.28, 24.47, 12.14, 23.17, 19.53, 12.28, 30.39, 17.9, 18.61, 18.48, 20.17, 17.89, 24.79, 25.44, 30.44, 39.56, 18.12, 17.82, 24.04, 11.96, 16.36, 18.9, 18.01, 17.57, 17.66, 18.81],
+          "readbacks": 128
+        },
+        "recovery": {
+          "mfs_seconds": 1.935,
+          "gui_seconds": 2.095,
+          "readback": "proof-127-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "baseline",
+        "desktop-ready": {
+          "elapsed_seconds": 1.289
+        },
+        "online": {
+          "seconds": 1.289,
+          "switches": 18009,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 325.7,
+          "qemu_cpu_percent": 12.27,
+          "sample_seconds": 3.015,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 13859.0,
+          "qemu_cpu_percent": 101.43,
+          "sample_seconds": 3.007,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [26.53, 27.03, 26.84, 41.58, 21.19, 21.22, 22.88, 31.15, 40.39, 22.41, 28.16, 22.59, 26.21, 21.86, 22.4, 24.17]
+        },
+        "write-fsync": {
+          "milliseconds": [18.86, 16.57, 18.12, 19.11, 12.09, 18.57, 15.41, 17.67, 17.42, 22.73, 19.31, 24.15, 26.06, 17.84, 29.45, 18.18, 23.5, 18.35, 27.54, 22.06, 19.06, 21.88, 24.59, 24.5, 18.49, 18.7, 19.35, 17.62, 11.51, 18.21, 18.62, 17.58, 18.44, 23.47, 29.92, 31.51, 22.97, 31.66, 18.46, 23.53, 16.36, 26.72, 23.33, 24.23, 18.46, 18.08, 11.74, 15.96, 17.91, 18.77, 17.96, 19.56, 30.84, 25.75, 19.42, 19.29, 24.69, 19.14, 18.68, 18.26, 13.74, 12.45, 18.66, 25.61, 12.05, 24.57, 26.37, 19.05, 30.75, 19.41, 25.17, 17.06, 19.47, 18.77, 11.97, 23.61, 18.91, 31.3, 19.32, 14.7, 11.45, 24.61, 26.59, 12.0, 24.39, 22.02, 26.9, 17.05, 24.32, 11.32, 15.36, 34.05, 20.86, 16.21, 11.91, 19.33, 20.87, 18.45, 23.95, 24.04, 32.07, 19.09, 17.26, 12.02, 24.85, 24.24, 24.76, 17.98, 12.12, 17.17, 17.63, 24.05, 16.99, 17.85, 17.9, 11.04, 18.69, 25.56, 12.05, 11.48, 17.28, 20.64, 12.17, 13.38, 24.32, 11.66, 12.32, 17.4],
+          "readbacks": 128
+        },
+        "recovery": {
+          "mfs_seconds": 1.939,
+          "gui_seconds": 2.099,
+          "readback": "proof-127-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "baseline",
+        "desktop-ready": {
+          "elapsed_seconds": 1.287
+        },
+        "online": {
+          "seconds": 1.287,
+          "switches": 16344,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 387.0,
+          "qemu_cpu_percent": 16.61,
+          "sample_seconds": 3.01,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 12504.9,
+          "qemu_cpu_percent": 102.98,
+          "sample_seconds": 3.01,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [24.73, 26.66, 21.13, 20.99, 29.19, 29.69, 22.84, 25.83, 28.97, 21.79, 25.42, 22.92, 25.88, 34.62, 28.07, 21.0]
+        },
+        "write-fsync": {
+          "milliseconds": [24.33, 18.06, 17.92, 16.92, 19.01, 17.1, 17.85, 16.74, 17.84, 11.16, 24.28, 17.48, 27.08, 19.7, 17.83, 19.19, 18.12, 23.43, 18.31, 30.4, 30.72, 17.91, 25.69, 29.76, 17.52, 17.66, 12.92, 29.96, 22.14, 16.64, 18.96, 11.5, 24.8, 14.13, 12.39, 31.33, 17.55, 29.51, 17.86, 29.58, 29.93, 24.72, 23.55, 30.24, 30.05, 25.6, 24.5, 17.23, 25.98, 24.37, 19.84, 17.24, 22.8, 17.22, 12.01, 12.41, 23.54, 23.91, 16.91, 13.32, 35.56, 18.76, 30.72, 11.61, 67.41, 13.19, 11.92, 11.93, 24.11, 18.99, 17.39, 11.34, 13.04, 18.72, 60.03, 18.01, 11.66, 18.04, 18.3, 18.95, 17.96, 24.01, 23.0, 11.9, 24.03, 18.37, 24.95, 64.08, 22.49, 11.45, 17.26, 19.53, 24.69, 13.11, 18.03, 27.11, 46.17, 17.57, 12.28, 16.51, 16.56, 16.89, 51.73, 17.76, 22.43, 16.21, 17.16, 16.34, 12.38, 16.49, 17.22, 11.38, 18.92, 24.09, 12.0, 24.0, 11.97, 17.74, 17.97, 23.45, 23.43, 29.58, 23.82, 24.27, 24.51, 28.97, 28.8, 23.29],
+          "readbacks": 128
+        },
+        "recovery": {
+          "mfs_seconds": 2.031,
+          "gui_seconds": 2.263,
+          "readback": "proof-127-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "final",
+        "desktop-ready": {
+          "elapsed_seconds": 1.28
+        },
+        "online": {
+          "seconds": 1.28,
+          "switches": 16138,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 251.9,
+          "qemu_cpu_percent": 10.21,
+          "sample_seconds": 3.037,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 397.0,
+          "qemu_cpu_percent": 8.64,
+          "sample_seconds": 3.01,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [17.5, 6.6, 15.9, 42.78, 6.48, 7.22, 20.94, 12.0, 14.67, 16.7, 12.27, 23.84, 33.58, 16.73, 10.66, 11.77]
+        },
+        "write-fsync": {
+          "milliseconds": [17.84, 18.89, 24.12, 25.75, 25.72, 37.44, 30.07, 27.98, 37.0, 41.2, 16.36, 21.83, 24.33, 22.67, 21.82, 22.75, 29.03, 22.49, 27.03, 29.98, 24.01, 30.07, 29.99, 36.0, 36.22, 24.54, 30.48, 36.24, 35.95, 29.53, 28.53, 42.07, 28.73, 28.3, 22.46, 26.71, 32.67, 15.83, 29.62, 23.57, 28.76, 30.9, 38.68, 35.99, 41.86, 39.17, 29.58, 34.04, 21.37, 27.84, 31.32, 34.64, 24.09, 29.48, 23.0, 18.32, 26.07, 23.38, 36.05, 24.52, 18.16, 24.1, 36.11, 21.72, 15.95, 26.53, 32.18, 26.81, 32.38, 22.59, 22.74, 35.61, 36.18, 41.39, 26.9, 23.53, 29.63, 30.35, 29.98, 22.41, 23.89, 24.01, 24.61, 24.12, 33.09, 16.48, 32.19, 26.87, 21.84, 21.23, 22.86, 23.11, 24.48, 24.23, 31.04, 35.98, 33.45, 21.7, 20.95, 25.01, 22.22, 28.44, 32.58, 23.23, 20.76, 22.75, 22.41, 24.62, 35.56, 35.84, 43.5, 33.91, 24.65, 29.39, 40.54, 31.26, 29.24, 29.97, 24.74, 22.94, 31.03, 27.94, 21.85, 32.38, 35.07, 25.14, 73.06, 23.98],
+          "readbacks": 128
+        },
+        "recovery": {
+          "mfs_seconds": 1.986,
+          "gui_seconds": 2.166,
+          "readback": "proof-127-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "final",
+        "desktop-ready": {
+          "elapsed_seconds": 1.417
+        },
+        "online": {
+          "seconds": 1.417,
+          "switches": 16590,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 250.5,
+          "qemu_cpu_percent": 3.99,
+          "sample_seconds": 3.005,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 278.2,
+          "qemu_cpu_percent": 4.66,
+          "sample_seconds": 3.005,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [8.81, 18.19, 10.82, 11.9, 3.93, 15.3, 29.01, 6.19, 17.38, 9.69, 6.56, 29.47, 9.65, 26.61, 32.05, 14.07]
+        },
+        "write-fsync": {
+          "milliseconds": [73.18, 18.71, 25.03, 26.42, 47.85, 23.15, 34.24, 28.25, 24.12, 30.46, 32.3, 25.73, 29.92, 34.78, 32.55, 27.14, 27.11, 22.39, 23.18, 20.84, 37.6, 27.53, 28.61, 38.05, 23.04, 26.43, 28.6, 30.94, 41.84, 29.49, 24.73, 23.8, 30.13, 37.27, 29.68, 24.13, 36.19, 23.99, 29.95, 23.86, 25.27, 25.34, 36.72, 29.69, 29.23, 29.22, 23.27, 27.4, 28.75, 18.34, 23.8, 27.48, 32.01, 22.75, 29.37, 42.89, 24.04, 24.68, 29.63, 27.85, 30.01, 30.29, 30.32, 23.4, 31.45, 24.16, 24.46, 42.56, 42.8, 23.22, 17.26, 23.62, 25.18, 35.29, 24.8, 31.11, 23.24, 42.58, 24.04, 23.99, 30.1, 35.68, 29.09, 22.29, 29.83, 24.05, 24.68, 24.02, 22.51, 26.07, 15.78, 25.81, 23.98, 36.38, 51.91, 24.52, 18.59, 35.0, 30.3, 31.11, 25.16, 25.4, 24.15, 34.48, 40.97, 35.86, 24.35, 22.87, 36.06, 27.04, 15.62, 17.33, 23.26, 31.44, 32.16, 24.42, 31.42, 42.99, 23.76, 29.26, 29.23, 30.02, 29.91, 23.63, 29.86, 36.13, 29.97, 35.45],
+          "readbacks": 128
+        },
+        "recovery": {
+          "mfs_seconds": 2.648,
+          "gui_seconds": 2.805,
+          "readback": "proof-127-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "baseline",
+        "desktop-ready": {
+          "elapsed_seconds": 4.685
+        },
+        "online": {
+          "seconds": 4.685,
+          "switches": 24769,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 354.8,
+          "qemu_cpu_percent": 5.32,
+          "sample_seconds": 3.01,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 12976.8,
+          "qemu_cpu_percent": 101.8,
+          "sample_seconds": 3.006,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [25.31, 39.75, 22.52, 32.36, 20.9, 30.38, 21.08, 22.38, 21.2, 20.05, 20.95, 27.42, 25.58, 27.21, 28.1, 29.34]
+        },
+        "write-fsync": {
+          "milliseconds": [22.98, 10.36, 16.89, 17.86, 18.06, 17.58, 25.12, 10.56, 21.98, 12.3, 23.42, 17.93, 23.85, 21.93, 55.61, 12.73, 22.04, 24.78, 31.09, 18.23, 17.63, 24.23, 18.31, 11.54, 12.1, 17.94, 24.7, 17.98, 18.0, 11.91, 12.26, 11.6, 18.96, 16.8, 28.59, 18.28, 17.91, 16.49, 23.76, 24.16, 23.54, 28.93, 29.42, 17.63, 18.5, 30.09, 19.18, 17.69, 11.98, 11.71, 11.6, 18.16, 11.64, 24.34, 23.74, 30.87, 29.0, 18.42, 18.31, 16.92, 28.92, 17.75, 11.78, 18.18, 23.49, 16.68, 18.48, 24.5, 23.52, 24.21, 23.35, 18.2, 18.48, 24.25, 25.1, 11.95, 24.05, 17.2, 25.43, 17.47, 24.17, 17.91, 20.38, 19.76, 24.96, 24.07, 24.94, 17.49, 17.29, 17.19, 18.2, 23.07, 18.14, 24.04, 25.77, 32.26, 12.53, 16.62, 19.45, 24.57, 17.01, 29.05, 24.35, 17.73, 19.45, 30.88, 17.98, 25.83, 22.34, 24.15, 13.68, 18.26, 29.93, 23.08, 23.02, 22.65, 17.94, 14.58, 17.8, 16.13, 23.98, 20.1, 18.45, 26.18, 23.11, 17.48, 23.02, 16.45],
+          "readbacks": 128
+        },
+        "recovery": {
+          "mfs_seconds": 1.914,
+          "gui_seconds": 2.059,
+          "readback": "proof-127-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "baseline",
+        "desktop-ready": {
+          "elapsed_seconds": 1.248
+        },
+        "online": {
+          "seconds": 1.248,
+          "switches": 17453,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 445.6,
+          "qemu_cpu_percent": 13.61,
+          "sample_seconds": 3.011,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 13303.1,
+          "qemu_cpu_percent": 101.4,
+          "sample_seconds": 3.008,
+          "free_frames": 41902,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [29.87, 21.09, 27.29, 21.58, 20.79, 31.99, 33.54, 20.44, 24.96, 33.69, 22.46, 23.52, 31.55, 24.05, 27.85, 26.94]
+        },
+        "write-fsync": {
+          "milliseconds": [23.55, 16.37, 11.7, 12.93, 11.66, 16.65, 19.15, 11.8, 11.11, 12.43, 11.51, 12.72, 23.47, 23.08, 24.39, 17.77, 31.66, 18.99, 18.24, 18.0, 16.45, 19.39, 28.55, 22.29, 25.4, 17.84, 23.24, 18.33, 18.26, 22.92, 18.23, 19.16, 22.71, 29.57, 22.58, 24.61, 25.73, 22.91, 23.13, 18.61, 17.05, 17.46, 17.52, 30.5, 23.4, 18.0, 29.35, 17.44, 23.87, 29.32, 30.42, 18.3, 18.47, 17.96, 18.01, 18.45, 12.01, 17.88, 11.8, 18.0, 18.98, 17.5, 18.92, 24.62, 23.76, 17.99, 23.98, 17.64, 19.3, 17.8, 30.26, 25.37, 11.52, 26.92, 19.36, 18.42, 17.99, 30.42, 19.14, 24.14, 23.99, 17.19, 19.69, 18.06, 24.05, 23.86, 19.4, 17.6, 23.73, 16.94, 29.53, 18.08, 22.25, 17.28, 17.07, 19.39, 23.67, 23.56, 30.35, 17.89, 12.2, 11.8, 24.1, 21.86, 22.98, 19.36, 26.08, 17.98, 12.39, 18.41, 19.52, 11.72, 26.07, 17.99, 18.18, 24.71, 18.47, 18.4, 23.3, 25.18, 21.47, 23.69, 17.56, 30.38, 23.07, 17.2, 14.7, 18.16],
+          "readbacks": 128
+        },
+        "recovery": {
+          "mfs_seconds": 1.944,
+          "gui_seconds": 2.099,
+          "readback": "proof-127-ok",
+          "guest_exit": 0
+        }
+      },
+      {
+        "version": "final",
+        "desktop-ready": {
+          "elapsed_seconds": 1.235
+        },
+        "online": {
+          "seconds": 1.235,
+          "switches": 16525,
+          "degraded": false
+        },
+        "idle": {
+          "ipc_per_second": 271.7,
+          "qemu_cpu_percent": 15.3,
+          "sample_seconds": 3.007,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-idle": {
+          "ipc_per_second": 371.9,
+          "qemu_cpu_percent": 15.26,
+          "sample_seconds": 3.014,
+          "free_frames": 41898,
+          "free_frame_change": 0
+        },
+        "ssh-uptime": {
+          "milliseconds": [19.31, 14.98, 18.27, 13.35, 19.47, 23.97, 13.92, 17.95, 30.3, 4.9, 7.49, 12.03, 6.76, 8.74, 12.75, 15.41]
+        },
+        "write-fsync": {
+          "milliseconds": [29.82, 26.14, 29.08, 25.7, 23.06, 28.89, 24.79, 11.84, 22.93, 11.56, 28.91, 17.88, 29.1, 29.01, 17.6, 24.13, 23.92, 30.7, 23.19, 23.62, 24.45, 18.74, 28.03, 29.96, 45.94, 17.83, 30.29, 24.28, 18.41, 23.27, 18.21, 17.23, 17.15, 23.44, 17.38, 24.33, 19.61, 17.79, 16.81, 24.7, 22.37, 23.62, 23.47, 24.1, 23.09, 28.62, 17.28, 17.11, 38.36, 23.64, 30.92, 18.19, 17.66, 12.03, 19.11, 19.2, 18.17, 18.99, 17.87, 22.31, 24.63, 24.22, 15.85, 18.24, 23.9, 17.97, 23.68, 17.48, 28.48, 18.54, 24.2, 23.85, 17.54, 23.72, 18.27, 21.73, 17.97, 22.89, 11.34, 18.9, 17.94, 25.98, 24.49, 24.22, 29.86, 23.43, 30.08, 33.03, 23.57, 25.67, 18.11, 18.04, 23.7, 18.18, 23.79, 29.85, 16.92, 21.41, 15.56, 19.05, 18.42, 17.12, 29.61, 11.61, 32.19, 18.08, 30.72, 29.69, 29.83, 18.21, 23.84, 25.6, 11.63, 24.48, 18.75, 30.66, 17.86, 17.74, 24.51, 28.74, 23.51, 29.04, 25.53, 18.38, 19.05, 17.56, 17.8, 17.93],
+          "readbacks": 128
+        },
+        "recovery": {
+          "mfs_seconds": 1.917,
+          "gui_seconds": 2.073,
+          "readback": "proof-127-ok",
+          "guest_exit": 0
+        }
+      }
+    ]
+  },
+  "other_architectures": {
+    "riscv64": {
+      "start": {
+        "kernel_sha256": "8b7b4082d5c3744067e969b818e6816f0109fd94a8382955df5fdf1863540bef",
+        "arch": "riscv64"
+      },
+      "desktop-ready": {
+        "elapsed_seconds": 1.295
+      },
+      "online": {
+        "seconds": 1.295,
+        "switches": 10264,
+        "degraded": false,
+        "seed_sha256": "29218ad8ec34c550b6ab01e4c134c35eafcce9ddb6af8049b62663b68a441292"
+      },
+      "idle": {
+        "ipc_per_second": 208.3,
+        "qemu_cpu_percent": 12.27,
+        "sample_seconds": 3.014,
+        "free_frames": 41902,
+        "free_frame_change": 0
+      },
+      "ssh-idle": {
+        "ipc_per_second": 245.7,
+        "qemu_cpu_percent": 11.28,
+        "sample_seconds": 3.015,
+        "free_frames": 41902,
+        "free_frame_change": 0
+      },
+      "ssh-uptime": {
+        "milliseconds": [12.96, 15.96, 6.14, 16.25, 7.37, 11.33, 32.18, 19.44, 16.02, 14.89, 15.07, 18.05, 16.51, 12.68, 14.74, 22.45]
+      },
+      "write-fsync": {
+        "milliseconds": [22.52, 23.52, 17.85, 11.21, 19.46, 24.85, 24.06, 18.11],
+        "readbacks": 8
+      },
+      "recovery": {
+        "mfs_seconds": 1.535,
+        "gui_seconds": 1.721,
+        "readback": "proof-7-ok",
+        "guest_exit": 0
+      }
+    },
+    "x86_64": {
+      "start": {
+        "kernel_sha256": "788607baae9b3724c160cea9ce7f7e9c11e46304167a952baa8bfc1e34783235",
+        "arch": "x86_64"
+      },
+      "desktop-ready": {
+        "elapsed_seconds": 1.286
+      },
+      "online": {
+        "seconds": 1.286,
+        "switches": 6642,
+        "degraded": false,
+        "seed_sha256": "4cc4f5e8058547a89bcd8ace5870457b7fbf10a7ed57080ee329db229f49b923"
+      },
+      "idle": {
+        "ipc_per_second": 351.6,
+        "qemu_cpu_percent": 17.61,
+        "sample_seconds": 3.009,
+        "free_frames": 42409,
+        "free_frame_change": 0
+      },
+      "ssh-idle": {
+        "ipc_per_second": 421.0,
+        "qemu_cpu_percent": 16.6,
+        "sample_seconds": 3.012,
+        "free_frames": 42409,
+        "free_frame_change": 0
+      },
+      "ssh-uptime": {
+        "milliseconds": [16.6, 15.66, 17.72, 22.94, 9.59, 20.57, 13.7, 16.44, 27.13, 25.27, 17.7, 19.93, 20.58, 15.64, 20.16, 20.41]
+      },
+      "write-fsync": {
+        "milliseconds": [23.95, 28.2, 18.1, 15.97, 17.64, 17.82, 25.66, 18.79],
+        "readbacks": 8
+      },
+      "recovery": {
+        "mfs_seconds": 2.444,
+        "gui_seconds": 2.617,
+        "readback": "proof-7-ok",
+        "guest_exit": 33
+      }
+    }
+  },
+  "exploratory_run": {
+    "start": {
+      "kernel_sha256": "345b542830ff6faf027106407878a9e85ccbbe609b78eeeb4a36ca93016880d9",
+      "arch": "aarch64"
+    },
+    "desktop-ready": {
+      "elapsed_seconds": 1.692
+    },
+    "online": {
+      "seconds": 1.692,
+      "switches": 15119,
+      "degraded": false,
+      "seed_sha256": "4dbb52fe1cb2a5c72a7be69f176de8d16e1e0fa5001199b3c17958206ae1320f"
+    },
+    "idle": {
+      "ipc_per_second": 228.2,
+      "qemu_cpu_percent": 5.64,
+      "sample_seconds": 3.015,
+      "free_frames": 41898,
+      "free_frame_change": 0
+    },
+    "ssh-idle": {
+      "ipc_per_second": 265.3,
+      "qemu_cpu_percent": 5.99,
+      "sample_seconds": 3.007,
+      "free_frames": 41898,
+      "free_frame_change": 0
+    },
+    "ssh-uptime": {
+      "milliseconds": [76.82, 90.91, 128.56, 86.77, 85.32, 79.31, 92.92, 89.38, 74.55, 75.76, 72.9, 84.79, 73.86, 85.09, 83.72, 88.61]
+    },
+    "write-fsync": {
+      "milliseconds": [26.03, 22.46, 21.35, 21.58, 12.41, 21.42, 15.72, 35.59],
+      "readbacks": 8
+    },
+    "recovery": {
+      "mfs_seconds": 2.169,
+      "gui_seconds": 2.349,
+      "readback": "proof-7-ok",
+      "guest_exit": 0
+    }
+  },
+  "io_trace": {
+    "unit": "ms",
+    "timestamp_source": "OrbStack Linux, observations of serial markers and QEMU stderr trace events",
+    "events": [
+      "virtio_blk_handle_write",
+      "virtio_blk_req_complete",
+      "pl011_receive"
+    ],
+    "runs": {
+      "baseline-io1": {
+        "total": [28.913, 23.887, 18.002, 11.968, 11.96, 17.916, 15.428, 18.149, 13.413, 19.08, 11.604, 17.771, 17.862, 12.946, 18.405, 21.832, 23.38, 30.235, 24.261, 17.429, 18.531, 22.975, 21.865, 28.209, 16.974, 23.501, 29.88, 11.829, 30.051, 19.297, 22.926, 18.253, 29.373, 23.757, 23.24, 23.117, 23.747, 25.272, 13.5, 25.733, 25.162, 22.885, 16.289, 30.607, 18.014, 22.833, 18.12, 30.252, 24.329, 20.066, 23.202, 13.619, 17.448, 23.566, 22.525, 17.61, 12.492, 17.119, 17.9, 16.207, 28.647, 18.262, 25.446, 19.178, 18.55, 19.144, 17.572, 17.612, 17.069, 23.475, 23.65, 17.158, 24.72, 23.465, 17.532, 23.393, 19.629, 17.441, 24.752, 28.189, 17.334, 17.344, 12.034, 18.194, 25.792, 19.391, 17.884, 17.863, 23.488, 11.077, 11.82, 23.571, 17.091, 23.729, 17.769, 23.96, 25.537, 19.614, 17.888, 18.006, 20.337, 20.68, 18.627, 25.546, 18.903, 18.486, 29.741, 23.898, 24.029, 29.784, 18.339, 17.806, 16.627, 12.525, 18.916, 24.744, 29.382, 24.086, 23.834, 23.913, 29.75, 17.899, 18.253, 17.696, 17.864, 13.641, 18.114, 18.703],
+        "write": [5.722, 11.987, 12.04, 6.026, 5.7, 11.926, 5.145, 6.296, 6.912, 5.966, 5.824, 5.995, 5.414, 6.037, 6.322, 10.7, 6.064, 12.484, 5.715, 6.028, 12.36, 5.578, 11.358, 11.274, 6.323, 5.803, 11.973, 5.257, 12.474, 6.203, 11.459, 5.731, 12.193, 5.98, 12.036, 6.015, 6.156, 6.285, 6.221, 19.977, 6.081, 5.755, 5.506, 12.686, 6.007, 11.435, 5.775, 11.602, 11.871, 6.826, 12.35, 5.411, 5.873, 11.985, 6.08, 6.084, 5.455, 6.034, 5.962, 5.281, 12.291, 12.521, 11.458, 5.93, 6.439, 5.642, 6.361, 6.433, 6.031, 11.556, 5.826, 5.793, 11.782, 11.659, 6.086, 11.997, 5.861, 5.978, 5.469, 11.637, 6.684, 5.927, 5.8, 6.257, 11.999, 5.739, 6.208, 5.997, 12.099, 5.844, 5.931, 6.685, 5.961, 12.167, 6.076, 12.01, 6.027, 7.559, 6.101, 5.984, 7.876, 7.808, 5.958, 12.682, 5.867, 6.222, 18.297, 11.949, 6.078, 11.609, 5.962, 12.3, 5.415, 5.174, 6.192, 12.021, 12.077, 6.128, 6.049, 12.012, 11.097, 5.443, 6.27, 6.165, 6.022, 5.891, 6.464, 6.275],
+        "fsync": [23.192, 11.9, 5.962, 5.942, 6.26, 5.989, 10.283, 11.853, 6.501, 13.113, 5.78, 11.777, 12.447, 6.909, 12.083, 11.131, 17.317, 17.751, 18.545, 11.401, 6.171, 17.397, 10.507, 16.935, 10.651, 17.698, 17.907, 6.572, 17.577, 13.094, 11.467, 12.523, 17.179, 17.777, 11.204, 17.102, 17.591, 18.986, 7.279, 5.756, 19.081, 17.13, 10.784, 17.921, 12.007, 11.398, 12.345, 18.65, 12.457, 13.24, 10.852, 8.207, 11.575, 11.58, 16.445, 11.527, 7.037, 11.085, 11.938, 10.927, 16.356, 5.741, 13.988, 13.248, 12.111, 13.501, 11.21, 11.178, 11.038, 11.918, 17.824, 11.364, 12.937, 11.807, 11.446, 11.396, 13.768, 11.463, 19.283, 16.552, 10.65, 11.418, 6.234, 11.938, 13.793, 13.651, 11.677, 11.866, 11.389, 5.233, 5.889, 16.886, 11.13, 11.562, 11.693, 11.95, 19.51, 12.055, 11.787, 12.021, 12.461, 12.872, 12.669, 12.864, 13.036, 12.264, 11.444, 11.95, 17.951, 18.175, 12.377, 5.506, 11.212, 7.351, 12.724, 12.723, 17.306, 17.957, 17.785, 11.901, 18.652, 12.457, 11.983, 11.531, 11.841, 7.75, 11.65, 12.428],
+        "first_io_to_last_complete": [13.206, 2.439, 2.67, 2.519, 2.77, 3.874, 7.294, 2.522, 2.38, 2.586, 2.91, 3.023, 3.529, 3.527, 4.0, 4.733, 4.325, 5.19, 4.664, 4.678, 4.285, 4.865, 4.318, 4.472, 4.125, 4.18, 5.02, 4.364, 5.321, 4.204, 4.52, 4.555, 5.046, 4.199, 4.903, 5.546, 8.32, 4.518, 3.208, 3.756, 5.065, 4.316, 4.462, 5.346, 4.794, 4.691, 4.391, 4.456, 4.472, 4.366, 4.279, 3.934, 4.295, 4.636, 5.195, 5.234, 3.245, 4.159, 4.003, 4.333, 4.552, 4.136, 3.994, 4.447, 4.048, 4.033, 4.083, 4.071, 4.294, 5.072, 4.5, 4.505, 7.05, 4.368, 3.995, 4.58, 4.399, 4.83, 4.204, 5.238, 4.429, 4.599, 4.207, 4.184, 4.354, 4.01, 4.432, 3.839, 4.447, 3.704, 4.162, 4.319, 4.47, 4.05, 5.004, 4.698, 5.327, 5.683, 4.594, 4.486, 4.145, 4.371, 4.286, 3.978, 4.036, 4.537, 4.749, 8.482, 4.94, 5.61, 3.262, 3.624, 3.99, 3.765, 4.645, 5.571, 5.007, 7.003, 4.393, 4.468, 4.989, 5.238, 4.962, 4.774, 4.48, 4.337, 4.454, 4.418],
+        "write_send_to_first_io": [9.627, 18.292, 12.473, 6.475, 6.081, 12.379, 6.238, 12.648, 7.327, 13.509, 6.336, 12.406, 12.172, 6.698, 12.697, 11.319, 12.822, 18.771, 12.689, 6.965, 13.089, 12.369, 12.417, 17.742, 7.276, 12.756, 18.19, 6.169, 19.336, 7.318, 12.558, 12.595, 18.474, 12.83, 12.859, 12.424, 13.143, 15.351, 7.01, 20.806, 13.573, 12.817, 6.365, 19.987, 6.876, 12.521, 12.6, 18.93, 12.703, 10.23, 13.117, 6.326, 6.89, 12.848, 12.527, 7.129, 6.047, 6.664, 12.737, 6.24, 18.462, 13.42, 18.87, 9.913, 10.115, 9.546, 7.336, 7.39, 7.153, 12.269, 13.179, 6.738, 12.541, 12.572, 7.089, 12.937, 6.74, 6.914, 12.797, 18.592, 7.518, 6.937, 6.576, 11.942, 17.916, 10.95, 11.141, 11.257, 12.982, 6.6, 7.013, 12.89, 6.965, 18.564, 7.058, 13.127, 13.343, 12.301, 9.818, 7.245, 12.967, 12.311, 11.095, 19.54, 10.343, 8.752, 19.382, 12.862, 13.055, 18.355, 9.507, 12.893, 10.68, 5.986, 7.231, 13.301, 18.921, 11.109, 12.901, 12.94, 18.486, 6.192, 10.356, 11.142, 10.92, 6.694, 11.466, 11.162],
+        "last_complete_to_fsync_observed": [6.08, 3.156, 2.86, 2.974, 3.109, 1.662, 1.897, 2.98, 3.706, 2.985, 2.359, 2.342, 2.161, 2.722, 1.708, 5.78, 6.233, 6.274, 6.908, 5.786, 1.156, 5.741, 5.13, 5.996, 5.573, 6.565, 6.669, 1.296, 5.394, 7.775, 5.848, 1.103, 5.853, 6.728, 5.478, 5.147, 2.284, 5.403, 3.281, 1.171, 6.524, 5.752, 5.463, 5.273, 6.344, 5.621, 1.129, 6.865, 7.153, 5.47, 5.806, 3.36, 6.263, 6.081, 4.802, 5.247, 3.2, 6.295, 1.161, 5.634, 5.633, 0.706, 2.582, 4.819, 4.387, 5.565, 6.152, 6.151, 5.621, 6.134, 5.972, 5.915, 5.129, 6.525, 6.447, 5.875, 8.49, 5.697, 7.751, 4.359, 5.386, 5.808, 1.251, 2.068, 3.522, 4.43, 2.311, 2.767, 6.06, 0.772, 0.645, 6.362, 5.656, 1.115, 5.707, 6.135, 6.866, 1.63, 3.476, 6.275, 3.225, 3.998, 3.245, 2.027, 4.525, 5.198, 5.61, 2.554, 6.033, 5.819, 5.569, 1.289, 1.957, 2.774, 7.04, 5.872, 5.454, 5.974, 6.54, 6.506, 6.274, 6.469, 2.935, 1.78, 2.464, 2.61, 2.193, 3.123]
+      },
+      "final-io1": {
+        "total": [30.139, 24.446, 18.218, 29.145, 25.141, 18.241, 26.191, 29.225, 24.452, 24.64, 17.453, 17.481, 16.847, 19.499, 24.063, 17.733, 23.695, 25.351, 22.518, 17.958, 28.46, 17.356, 23.017, 19.701, 28.86, 10.955, 17.413, 17.546, 22.41, 23.085, 17.875, 28.712, 18.841, 21.51, 22.254, 17.918, 18.019, 18.654, 23.871, 23.875, 23.238, 30.608, 22.561, 28.343, 18.923, 29.49, 23.562, 17.343, 17.719, 29.279, 22.471, 28.509, 16.253, 10.946, 28.329, 22.951, 17.568, 18.162, 19.355, 18.316, 23.973, 17.735, 23.772, 18.993, 16.773, 29.165, 21.999, 22.881, 27.572, 16.166, 25.047, 11.41, 11.968, 24.167, 11.853, 17.963, 53.981, 17.819, 18.666, 18.791, 17.629, 16.923, 11.162, 18.364, 22.865, 11.449, 16.929, 11.986, 18.21, 17.947, 11.771, 23.991, 12.928, 12.898, 10.708, 24.085, 17.631, 26.761, 17.384, 17.589, 22.862, 17.124, 23.241, 22.988, 24.533, 23.628, 17.001, 18.605, 29.495, 23.844, 30.199, 18.103, 30.779, 24.321, 23.957, 32.013, 17.005, 24.028, 24.344, 25.207, 20.246, 18.007, 17.961, 19.53, 17.918, 17.486, 24.031, 23.04],
+        "write": [11.661, 6.262, 6.273, 11.621, 11.51, 5.859, 12.547, 11.942, 11.978, 12.801, 6.112, 11.981, 11.483, 5.491, 12.096, 6.096, 5.805, 12.438, 5.898, 5.517, 11.281, 6.17, 6.35, 6.427, 11.673, 5.536, 6.032, 6.631, 5.985, 6.306, 11.513, 12.203, 6.015, 5.369, 11.377, 6.321, 5.501, 6.18, 5.882, 5.701, 5.876, 12.097, 11.625, 11.994, 7.488, 12.467, 11.89, 5.769, 5.979, 12.0, 11.944, 11.595, 5.582, 5.205, 11.667, 11.146, 6.031, 5.732, 7.428, 6.291, 5.865, 5.889, 11.571, 6.465, 5.863, 10.719, 5.943, 5.763, 11.18, 11.047, 12.034, 5.248, 5.929, 17.057, 6.021, 6.443, 5.995, 11.947, 12.671, 7.51, 10.888, 5.987, 5.833, 5.732, 11.352, 6.178, 11.338, 6.0, 6.184, 5.979, 5.972, 11.433, 5.926, 5.987, 5.448, 6.236, 6.169, 12.124, 5.756, 6.094, 5.927, 5.727, 10.718, 5.976, 12.358, 11.793, 5.6, 6.111, 18.046, 12.021, 11.916, 5.614, 13.122, 6.115, 5.964, 13.645, 5.992, 11.624, 6.383, 11.869, 5.98, 6.022, 5.562, 8.192, 5.925, 5.995, 12.025, 10.864],
+        "fsync": [18.478, 18.184, 11.945, 17.524, 13.631, 12.382, 13.644, 17.282, 12.474, 11.839, 11.341, 5.5, 5.365, 14.008, 11.967, 11.637, 17.89, 12.913, 16.62, 12.441, 17.18, 11.186, 16.667, 13.274, 17.187, 5.419, 11.381, 10.915, 16.425, 16.778, 6.361, 16.509, 12.826, 16.141, 10.877, 11.597, 12.517, 12.474, 17.989, 18.174, 17.361, 18.511, 10.936, 16.349, 11.436, 17.024, 11.672, 11.575, 11.741, 17.279, 10.527, 16.914, 10.67, 5.741, 16.662, 11.805, 11.537, 12.429, 11.927, 12.025, 18.108, 11.845, 12.201, 12.528, 10.91, 18.446, 16.056, 17.119, 16.392, 5.118, 13.013, 6.161, 6.039, 7.11, 5.832, 11.52, 47.986, 5.871, 5.995, 11.281, 6.741, 10.936, 5.329, 12.631, 11.514, 5.27, 5.591, 5.986, 12.026, 11.968, 5.799, 12.558, 7.002, 6.912, 5.26, 17.849, 11.462, 14.637, 11.628, 11.495, 16.936, 11.397, 12.523, 17.012, 12.174, 11.835, 11.4, 12.495, 11.449, 11.823, 18.282, 12.489, 17.657, 18.206, 17.994, 18.367, 11.013, 12.404, 17.961, 13.338, 14.266, 11.985, 12.4, 11.338, 11.992, 11.491, 12.006, 12.176],
+        "first_io_to_last_complete": [9.222, 4.94, 5.105, 4.128, 4.837, 4.447, 4.097, 4.23, 4.376, 3.511, 4.088, 3.875, 3.824, 3.801, 4.155, 9.39, 4.875, 5.18, 4.605, 4.743, 4.559, 4.431, 4.559, 4.297, 4.08, 4.111, 4.575, 4.321, 4.224, 4.614, 4.764, 4.429, 7.295, 4.881, 4.367, 4.579, 4.081, 3.824, 6.023, 4.868, 4.774, 4.711, 4.401, 4.123, 4.54, 4.416, 4.711, 3.911, 4.51, 4.534, 4.19, 4.254, 5.666, 3.886, 4.262, 4.722, 8.504, 4.587, 5.454, 5.55, 8.148, 6.732, 4.93, 4.577, 6.049, 9.926, 7.776, 5.081, 4.816, 3.228, 2.654, 2.367, 2.704, 2.589, 2.303, 3.639, 32.215, 2.52, 3.092, 2.243, 2.162, 2.063, 2.149, 2.176, 2.322, 2.208, 2.371, 2.576, 3.636, 2.693, 3.083, 2.686, 3.146, 3.059, 2.649, 4.951, 4.077, 4.16, 4.225, 4.211, 5.679, 4.374, 8.249, 4.112, 4.402, 4.391, 5.026, 4.38, 3.808, 4.78, 4.485, 7.589, 7.38, 5.738, 5.022, 6.357, 5.854, 4.891, 5.7, 5.054, 4.897, 4.147, 5.8, 4.23, 4.016, 3.655, 4.082, 4.667],
+        "write_send_to_first_io": [15.871, 13.541, 7.254, 18.956, 16.371, 9.88, 15.67, 18.547, 18.808, 19.272, 12.696, 12.689, 12.413, 12.088, 18.726, 7.097, 12.946, 19.331, 12.518, 7.855, 17.969, 6.971, 12.91, 7.335, 18.547, 6.344, 11.315, 7.447, 12.771, 12.645, 12.614, 17.985, 6.877, 11.285, 12.311, 7.172, 12.519, 12.353, 12.469, 12.855, 12.654, 18.976, 12.607, 18.247, 8.476, 18.833, 12.892, 6.701, 7.319, 18.544, 12.826, 18.79, 7.209, 5.932, 18.373, 11.86, 6.893, 9.714, 10.796, 8.899, 9.785, 9.126, 15.074, 9.203, 6.438, 12.379, 10.697, 13.104, 16.835, 11.581, 18.387, 5.681, 6.397, 17.53, 6.627, 11.464, 17.387, 12.267, 13.14, 11.519, 11.227, 11.011, 7.719, 11.525, 17.151, 6.528, 11.736, 6.356, 11.873, 11.518, 6.583, 18.095, 6.612, 6.688, 6.045, 12.905, 11.164, 17.929, 10.874, 11.838, 11.583, 12.13, 11.994, 12.749, 18.97, 12.766, 6.623, 10.845, 24.17, 17.657, 19.527, 6.905, 19.434, 11.817, 12.27, 19.722, 10.244, 12.757, 12.427, 12.792, 12.101, 12.862, 6.949, 11.349, 8.582, 11.248, 17.312, 12.025],
+        "last_complete_to_fsync_observed": [5.046, 5.965, 5.86, 6.061, 3.933, 3.915, 6.424, 6.448, 1.269, 1.857, 0.669, 0.917, 0.61, 3.609, 1.181, 1.245, 5.874, 0.841, 5.394, 5.36, 5.932, 5.953, 5.548, 8.068, 6.233, 0.5, 1.523, 5.778, 5.415, 5.826, 0.497, 6.298, 4.669, 5.344, 5.576, 6.168, 1.419, 2.478, 5.379, 6.151, 5.81, 6.921, 5.552, 5.972, 5.908, 6.242, 5.96, 6.732, 5.891, 6.201, 5.454, 5.465, 3.377, 1.128, 5.693, 6.369, 2.17, 3.86, 3.105, 3.867, 6.04, 1.877, 3.768, 5.214, 4.286, 6.86, 3.526, 4.696, 5.921, 1.358, 4.006, 3.361, 2.867, 4.048, 2.923, 2.86, 4.378, 3.032, 2.434, 5.028, 4.24, 3.848, 1.295, 4.663, 3.392, 2.713, 2.822, 3.055, 2.701, 3.736, 2.105, 3.21, 3.171, 3.151, 2.014, 6.229, 2.39, 4.671, 2.285, 1.54, 5.6, 0.62, 2.998, 6.128, 1.161, 6.471, 5.352, 3.38, 1.516, 1.407, 6.187, 3.609, 3.964, 6.766, 6.665, 5.933, 0.907, 6.381, 6.217, 7.361, 3.248, 0.999, 5.212, 3.951, 5.319, 2.583, 2.637, 6.348]
+      },
+      "final-io2": {
+        "total": [29.851, 18.338, 18.511, 17.823, 29.144, 24.877, 23.843, 23.055, 29.353, 16.85, 24.005, 28.532, 11.751, 18.236, 24.282, 19.646, 18.497, 18.388, 17.829, 18.077, 18.097, 22.108, 22.57, 17.6, 30.863, 23.133, 17.85, 23.955, 16.704, 25.532, 19.32, 29.579, 16.448, 19.069, 30.437, 23.069, 16.546, 22.929, 22.604, 18.073, 17.242, 23.871, 28.636, 30.493, 24.322, 23.964, 24.943, 29.998, 24.12, 22.931, 24.137, 22.294, 25.372, 17.478, 19.188, 17.15, 25.483, 17.647, 28.152, 18.202, 17.956, 21.557, 13.173, 17.401, 17.448, 11.931, 28.421, 22.881, 24.888, 17.86, 23.872, 23.89, 28.491, 24.374, 36.117, 26.48, 24.478, 17.563, 23.837, 29.958, 18.529, 30.089, 22.655, 12.466, 18.194, 16.3, 15.623, 15.899, 40.757, 18.748, 16.945, 27.224, 10.863, 18.146, 18.088, 17.931, 24.499, 17.908, 13.088, 24.06, 15.086, 17.268, 17.684, 11.459, 19.651, 12.143, 23.631, 24.345, 29.576, 17.926, 17.797, 18.496, 12.263, 11.967, 28.823, 23.731, 20.267, 17.918, 16.467, 17.589, 18.089, 12.011, 23.694, 71.132, 18.985, 17.998, 24.059, 24.469],
+        "write": [11.348, 5.832, 6.277, 6.138, 11.41, 5.467, 12.167, 5.386, 11.887, 5.506, 5.894, 11.706, 5.657, 6.293, 11.974, 11.186, 6.441, 5.694, 5.997, 5.826, 5.711, 5.547, 11.705, 5.889, 11.916, 5.918, 6.147, 11.145, 5.29, 8.262, 6.317, 11.773, 5.788, 5.67, 11.685, 11.459, 5.785, 6.088, 12.184, 6.036, 6.072, 6.399, 10.644, 12.605, 6.317, 11.687, 5.995, 12.193, 5.598, 5.771, 5.743, 5.951, 13.102, 6.262, 6.034, 6.357, 8.053, 6.382, 11.76, 6.881, 7.508, 5.516, 6.173, 6.148, 6.233, 5.972, 11.203, 6.034, 6.223, 5.934, 11.682, 11.324, 11.318, 6.354, 18.04, 11.954, 12.524, 5.957, 11.967, 11.974, 5.714, 13.199, 10.943, 6.72, 6.74, 10.3, 10.502, 5.552, 10.254, 5.568, 6.43, 16.83, 5.169, 5.998, 5.799, 5.515, 13.136, 11.983, 5.578, 11.06, 7.103, 5.38, 5.94, 5.649, 6.566, 6.442, 12.092, 6.694, 11.797, 6.017, 5.436, 5.946, 5.831, 5.995, 11.58, 6.476, 8.811, 5.995, 6.001, 11.673, 11.852, 5.976, 11.908, 11.604, 7.107, 5.979, 11.985, 11.992],
+        "fsync": [18.502, 12.506, 12.235, 11.685, 17.734, 19.411, 11.676, 17.668, 17.466, 11.343, 18.111, 16.826, 6.094, 11.943, 12.308, 8.46, 12.056, 12.694, 11.832, 12.251, 12.386, 16.56, 10.865, 11.711, 18.947, 17.214, 11.703, 12.811, 11.414, 17.27, 13.002, 17.806, 10.659, 13.399, 18.751, 11.61, 10.761, 16.841, 10.42, 12.037, 11.17, 17.472, 17.992, 17.888, 18.005, 12.277, 18.948, 17.804, 18.522, 17.16, 18.395, 16.343, 12.27, 11.215, 13.154, 10.793, 17.43, 11.265, 16.393, 11.321, 10.448, 16.041, 6.999, 11.253, 11.215, 5.959, 17.218, 16.847, 18.665, 11.926, 12.19, 12.566, 17.173, 18.02, 18.078, 14.526, 11.954, 11.606, 11.869, 17.985, 12.815, 16.89, 11.711, 5.745, 11.454, 6.0, 5.12, 10.348, 30.503, 13.181, 10.515, 10.395, 5.694, 12.148, 12.29, 12.416, 11.363, 5.925, 7.511, 13.0, 7.983, 11.889, 11.744, 5.81, 13.085, 5.7, 11.539, 17.651, 17.779, 11.909, 12.36, 12.55, 6.432, 5.973, 17.243, 17.256, 11.457, 11.923, 10.466, 5.916, 6.237, 6.035, 11.786, 59.528, 11.878, 12.018, 12.074, 12.476],
+        "first_io_to_last_complete": [11.769, 4.372, 4.707, 3.919, 5.511, 5.168, 4.779, 4.492, 4.821, 4.585, 4.432, 4.83, 4.319, 4.826, 4.244, 4.061, 3.972, 4.053, 3.92, 4.082, 6.715, 6.307, 6.645, 6.313, 6.163, 7.226, 7.022, 5.801, 4.816, 7.447, 6.907, 7.333, 6.422, 6.636, 9.533, 6.676, 6.69, 6.6, 6.777, 6.328, 6.604, 6.513, 6.039, 6.086, 6.057, 5.97, 5.326, 6.244, 6.618, 7.249, 8.745, 6.676, 7.069, 6.961, 6.586, 7.23, 6.389, 7.223, 7.87, 6.405, 5.414, 4.48, 4.415, 4.375, 4.585, 4.57, 5.184, 5.308, 10.378, 7.094, 4.968, 7.026, 6.878, 6.224, 7.612, 6.894, 6.437, 6.07, 8.458, 7.341, 4.935, 4.503, 4.354, 4.151, 3.526, 2.856, 2.908, 3.085, 26.144, 10.11, 3.27, 4.685, 2.937, 2.758, 2.684, 2.951, 2.924, 2.869, 2.752, 2.554, 2.797, 2.577, 3.033, 2.976, 6.898, 3.563, 3.45, 4.456, 5.009, 4.275, 3.54, 3.966, 3.721, 3.947, 4.222, 4.41, 3.948, 3.901, 3.85, 3.859, 4.346, 4.196, 4.769, 51.53, 3.212, 3.511, 2.583, 2.445],
+        "write_send_to_first_io": [12.784, 9.791, 9.699, 10.982, 18.6, 13.662, 13.382, 12.775, 18.728, 6.681, 12.87, 18.123, 6.786, 7.415, 18.792, 12.076, 9.858, 9.051, 10.278, 9.541, 10.067, 10.478, 13.139, 7.261, 19.226, 13.481, 7.471, 12.237, 6.194, 14.071, 8.011, 18.751, 7.116, 7.212, 18.977, 13.096, 7.299, 13.394, 13.662, 7.443, 7.459, 12.991, 17.99, 19.742, 13.573, 13.145, 13.286, 18.907, 10.997, 9.877, 11.667, 9.801, 14.821, 8.023, 7.556, 7.749, 13.643, 7.746, 18.805, 9.553, 11.689, 12.412, 6.731, 11.39, 6.806, 6.74, 19.006, 12.874, 10.223, 7.985, 13.471, 13.19, 18.452, 11.898, 25.724, 13.507, 14.06, 7.587, 13.63, 18.307, 10.07, 21.229, 16.289, 7.086, 13.067, 10.889, 12.029, 9.787, 11.494, 5.977, 12.178, 17.131, 5.552, 10.521, 10.264, 11.055, 17.054, 12.252, 5.624, 17.169, 7.435, 11.976, 12.291, 6.058, 7.038, 6.936, 18.329, 13.269, 18.5, 8.492, 8.83, 12.78, 6.771, 6.853, 18.048, 13.365, 12.216, 9.774, 9.343, 12.423, 12.804, 6.989, 12.979, 18.402, 9.907, 10.896, 17.129, 16.858],
+        "last_complete_to_fsync_observed": [5.298, 4.175, 4.105, 2.921, 5.033, 6.047, 5.682, 5.788, 5.804, 5.584, 6.704, 5.579, 0.646, 5.995, 1.246, 3.509, 4.667, 5.284, 3.632, 4.454, 1.315, 5.323, 2.785, 4.026, 5.474, 2.425, 3.358, 5.917, 5.694, 4.013, 4.402, 3.495, 2.91, 5.222, 1.927, 3.297, 2.557, 2.936, 2.166, 4.302, 3.179, 4.367, 4.607, 4.665, 4.692, 4.849, 6.331, 4.846, 6.506, 5.804, 3.726, 5.818, 3.481, 2.494, 5.046, 2.171, 5.451, 2.678, 1.477, 2.244, 0.853, 4.666, 2.026, 1.636, 6.057, 0.621, 4.232, 4.699, 4.288, 2.781, 5.432, 3.673, 3.16, 6.252, 2.781, 6.08, 3.981, 3.906, 1.749, 4.311, 3.524, 4.358, 2.012, 1.229, 1.601, 2.554, 0.685, 3.028, 3.119, 2.661, 1.497, 5.408, 2.374, 4.867, 5.14, 3.925, 4.521, 2.787, 4.712, 4.336, 4.854, 2.715, 2.36, 2.425, 5.715, 1.643, 1.852, 6.62, 6.067, 5.159, 5.427, 1.75, 1.771, 1.167, 6.553, 5.956, 4.103, 4.243, 3.274, 1.307, 0.938, 0.827, 5.946, 1.201, 5.866, 3.59, 4.347, 5.165]
+      },
+      "baseline-io2": {
+        "total": [24.162, 13.642, 11.905, 19.501, 18.583, 19.005, 11.536, 17.993, 26.193, 17.77, 20.709, 19.031, 18.865, 17.337, 24.293, 22.444, 17.253, 30.806, 11.379, 22.147, 17.995, 24.16, 23.049, 24.839, 18.169, 25.164, 29.918, 18.195, 11.726, 17.973, 18.054, 17.585, 11.63, 18.12, 13.063, 18.349, 13.073, 13.09, 11.593, 18.224, 17.534, 16.963, 16.449, 23.322, 21.842, 25.889, 18.265, 23.588, 24.31, 28.701, 18.039, 17.523, 17.506, 23.571, 18.006, 17.941, 22.706, 11.684, 11.347, 23.074, 17.953, 18.519, 29.556, 17.887, 27.354, 17.888, 24.554, 23.106, 22.793, 13.016, 18.03, 12.232, 25.25, 18.93, 17.579, 24.192, 12.727, 23.973, 23.276, 17.351, 18.255, 17.982, 10.46, 10.854, 15.799, 23.724, 17.95, 24.142, 23.692, 18.293, 13.137, 11.785, 12.03, 17.321, 18.497, 17.895, 23.607, 17.327, 16.923, 17.418, 11.746, 24.951, 12.253, 17.347, 23.964, 17.83, 29.959, 23.162, 12.527, 16.544, 17.402, 38.627, 17.953, 23.999, 18.587, 24.996, 11.813, 20.061, 17.961, 18.996, 18.565, 23.867, 19.28, 18.248, 18.009, 17.668, 24.039, 18.153],
+        "write": [5.796, 6.052, 5.607, 6.057, 6.617, 11.545, 5.503, 11.764, 12.041, 5.874, 8.736, 6.146, 8.151, 5.953, 6.01, 7.723, 6.07, 12.732, 5.944, 5.463, 12.075, 5.798, 12.061, 5.77, 6.097, 6.128, 12.231, 11.402, 5.93, 5.54, 11.678, 6.041, 5.619, 5.751, 5.333, 6.364, 5.992, 5.996, 6.001, 6.093, 6.003, 5.568, 5.689, 5.933, 5.895, 10.914, 5.82, 11.633, 12.171, 11.227, 6.322, 6.186, 5.73, 12.125, 6.068, 11.972, 10.774, 6.216, 5.905, 5.954, 6.01, 6.591, 12.052, 6.003, 10.713, 5.897, 12.444, 6.082, 11.187, 5.545, 5.964, 5.957, 12.572, 5.432, 5.498, 6.718, 5.324, 11.923, 6.022, 6.276, 11.332, 5.93, 5.127, 5.635, 10.454, 12.119, 5.797, 12.139, 12.218, 6.337, 6.232, 5.248, 5.896, 5.942, 6.409, 5.969, 6.544, 5.692, 5.32, 6.017, 5.344, 11.565, 5.51, 5.436, 11.799, 5.989, 11.864, 11.824, 6.449, 5.676, 11.967, 5.741, 11.82, 12.048, 6.423, 11.938, 5.961, 6.015, 11.699, 11.98, 12.014, 12.565, 5.897, 6.331, 5.98, 6.349, 12.272, 6.329],
+        "fsync": [18.366, 7.59, 6.298, 13.444, 11.966, 7.461, 6.034, 6.229, 14.153, 11.897, 11.973, 12.885, 10.714, 11.383, 18.283, 14.721, 11.183, 18.073, 5.434, 16.684, 5.92, 18.361, 10.988, 19.069, 12.072, 19.036, 17.686, 6.793, 5.796, 12.433, 6.376, 11.544, 6.011, 12.369, 7.73, 11.985, 7.081, 7.094, 5.592, 12.13, 11.531, 11.394, 10.761, 17.389, 15.947, 14.975, 12.445, 11.954, 12.139, 17.474, 11.718, 11.338, 11.775, 11.446, 11.938, 5.969, 11.932, 5.469, 5.442, 17.12, 11.942, 11.929, 17.505, 11.885, 16.641, 11.992, 12.11, 17.024, 11.606, 7.47, 12.066, 6.275, 12.678, 13.498, 12.081, 17.474, 7.403, 12.05, 17.255, 11.075, 6.923, 12.052, 5.333, 5.219, 5.345, 11.606, 12.153, 12.003, 11.474, 11.956, 6.905, 6.537, 6.134, 11.378, 12.088, 11.926, 17.062, 11.634, 11.603, 11.401, 6.403, 13.386, 6.743, 11.91, 12.165, 11.842, 18.095, 11.338, 6.078, 10.867, 5.435, 32.885, 6.133, 11.951, 12.165, 13.058, 5.852, 14.045, 6.262, 7.017, 6.55, 11.302, 13.383, 11.916, 12.029, 11.319, 11.766, 11.825],
+        "first_io_to_last_complete": [7.176, 2.575, 2.505, 2.436, 2.639, 2.618, 2.689, 2.909, 3.406, 5.697, 3.856, 5.214, 4.372, 4.496, 5.948, 4.439, 4.419, 4.349, 3.849, 4.27, 3.901, 5.086, 4.598, 5.656, 4.953, 5.046, 6.636, 3.791, 3.345, 2.516, 2.787, 2.756, 2.409, 2.679, 2.701, 3.134, 3.254, 3.168, 3.859, 7.369, 3.966, 4.413, 4.314, 4.301, 6.672, 4.99, 4.262, 4.353, 4.852, 6.552, 4.613, 3.94, 4.732, 4.37, 4.129, 4.25, 3.889, 3.994, 3.91, 4.155, 5.194, 4.956, 4.412, 5.686, 4.966, 6.077, 3.994, 5.416, 4.49, 4.55, 4.413, 4.387, 4.023, 4.498, 4.935, 7.714, 3.657, 4.745, 4.292, 4.124, 3.472, 2.573, 2.512, 2.108, 2.313, 2.209, 2.414, 2.423, 3.469, 2.336, 3.211, 2.915, 2.98, 3.487, 3.265, 5.472, 4.913, 4.711, 5.211, 4.544, 4.254, 3.993, 4.271, 3.969, 4.535, 5.306, 7.104, 3.994, 4.285, 4.547, 3.456, 23.172, 2.773, 6.125, 3.123, 3.123, 2.817, 2.846, 2.901, 3.054, 3.725, 4.317, 4.392, 4.028, 4.231, 3.673, 3.855, 4.218],
+        "write_send_to_first_io": [12.637, 6.381, 5.936, 12.426, 12.974, 11.961, 5.868, 12.225, 18.301, 6.491, 12.201, 9.977, 8.847, 7.009, 12.77, 14.01, 9.934, 19.717, 6.864, 12.251, 13.079, 12.789, 17.596, 12.93, 7.047, 13.418, 18.739, 13.192, 8.116, 10.537, 12.132, 11.848, 6.057, 12.372, 5.739, 11.84, 6.453, 6.484, 6.616, 6.854, 12.766, 8.629, 9.786, 12.416, 10.041, 19.241, 9.638, 12.553, 17.6, 17.871, 7.622, 12.786, 6.818, 18.299, 11.709, 12.9, 17.569, 7.134, 6.868, 12.656, 6.918, 12.45, 18.873, 11.342, 17.227, 6.706, 18.669, 11.967, 12.553, 6.405, 12.703, 6.524, 17.611, 8.149, 6.607, 13.904, 6.009, 18.239, 13.13, 12.639, 11.977, 11.683, 5.529, 6.085, 10.877, 18.061, 12.044, 17.797, 17.992, 10.644, 6.616, 5.718, 6.295, 10.482, 11.89, 6.758, 12.429, 6.312, 5.951, 6.589, 6.307, 17.445, 6.339, 10.511, 18.123, 7.082, 18.725, 12.812, 7.58, 6.493, 12.804, 12.417, 12.218, 12.448, 12.975, 18.478, 6.361, 12.405, 12.182, 12.479, 12.649, 18.408, 11.447, 9.4, 12.226, 12.924, 18.524, 12.358],
+        "last_complete_to_fsync_observed": [4.349, 4.686, 3.464, 4.64, 2.971, 4.427, 2.979, 2.859, 4.487, 5.582, 4.652, 3.841, 5.646, 5.832, 5.575, 3.995, 2.9, 6.74, 0.666, 5.626, 1.015, 6.285, 0.854, 6.254, 6.17, 6.7, 4.543, 1.213, 0.265, 4.92, 3.136, 2.982, 3.164, 3.069, 4.623, 3.375, 3.366, 3.438, 1.118, 4.001, 0.802, 3.921, 2.35, 6.605, 5.129, 1.658, 4.365, 6.682, 1.859, 4.278, 5.805, 0.797, 5.955, 0.903, 2.168, 0.791, 1.248, 0.557, 0.569, 6.263, 5.841, 1.113, 6.271, 0.859, 5.161, 5.105, 1.891, 5.723, 5.75, 2.061, 0.915, 1.321, 3.616, 6.283, 6.036, 2.574, 3.061, 0.989, 5.854, 0.588, 2.805, 3.727, 2.419, 2.661, 2.609, 3.454, 3.492, 3.922, 2.232, 5.313, 3.31, 3.152, 2.756, 3.351, 3.342, 5.665, 6.265, 6.304, 5.761, 6.286, 1.185, 3.513, 1.643, 2.867, 1.307, 5.442, 4.129, 6.357, 0.662, 5.503, 1.141, 3.038, 2.961, 5.426, 2.489, 3.394, 2.635, 4.81, 2.877, 3.463, 2.191, 1.143, 3.441, 4.82, 1.552, 1.071, 1.66, 1.577]
+      }
+    }
+  },
+  "offline_fsck": {
+    "baseline-2": "MFS1 clean generation=47 transactions=46 entries=34 used_blocks=1064",
+    "baseline-3": "MFS1 clean generation=47 transactions=46 entries=34 used_blocks=1061",
+    "baseline-4": "MFS1 clean generation=47 transactions=46 entries=34 used_blocks=1064",
+    "baseline-5": "MFS1 clean generation=47 transactions=46 entries=34 used_blocks=1061",
+    "baseline-long1": "MFS1 clean generation=167 transactions=166 entries=34 used_blocks=1421",
+    "baseline-long2": "MFS1 clean generation=167 transactions=166 entries=34 used_blocks=1421",
+    "baseline-long3": "MFS1 clean generation=168 transactions=167 entries=34 used_blocks=1421",
+    "baseline-long4": "MFS1 clean generation=167 transactions=166 entries=34 used_blocks=1424",
+    "final-2": "MFS1 clean generation=47 transactions=46 entries=34 used_blocks=1036",
+    "final-3": "MFS1 clean generation=47 transactions=46 entries=34 used_blocks=1036",
+    "final-4": "MFS1 clean generation=47 transactions=46 entries=34 used_blocks=1036",
+    "final-5": "MFS1 clean generation=47 transactions=46 entries=34 used_blocks=1036",
+    "final-long1": "MFS1 clean generation=167 transactions=166 entries=34 used_blocks=1397",
+    "final-long2": "MFS1 clean generation=167 transactions=166 entries=34 used_blocks=1397",
+    "final-long3": "MFS1 clean generation=167 transactions=166 entries=34 used_blocks=1397",
+    "final-long4": "MFS1 clean generation=167 transactions=166 entries=34 used_blocks=1397",
+    "prod-default-perf": "MFS1 clean generation=45 transactions=44 entries=34 used_blocks=1030",
+    "riscv64-serial": "MFS1 clean generation=47 transactions=46 entries=34 used_blocks=996",
+    "x86_64-serial": "MFS1 clean generation=47 transactions=46 entries=34 used_blocks=993",
+    "baseline-io1": "MFS1 clean generation=167 transactions=166 entries=34 used_blocks=1421",
+    "baseline-io2": "MFS1 clean generation=167 transactions=166 entries=34 used_blocks=1421",
+    "final-io1": "MFS1 clean generation=167 transactions=166 entries=34 used_blocks=1397",
+    "final-io2": "MFS1 clean generation=167 transactions=166 entries=34 used_blocks=1397"
+  },
+  "default_perf": {
+    "start": {
+      "kernel_sha256": "dafac0d51fa99df4f81a0bb7ee2cc0088e6af5517ddb968b57c10517c434528a",
+      "arch": "aarch64"
+    },
+    "desktop-ready": {
+      "elapsed_seconds": 1.296
+    },
+    "online": {
+      "seconds": 1.296,
+      "switches": 16526,
+      "degraded": false,
+      "seed_sha256": "4dbb52fe1cb2a5c72a7be69f176de8d16e1e0fa5001199b3c17958206ae1320f"
+    },
+    "idle": {
+      "ipc_per_second": 211.3,
+      "qemu_cpu_percent": 11.29,
+      "sample_seconds": 3.01,
+      "free_frames": 41898,
+      "free_frame_change": 0
+    },
+    "write-fsync": {
+      "milliseconds": [17.75, 18.17, 18.44, 18.07, 23.16, 23.5, 23.06, 17.95],
+      "readbacks": 8
+    },
+    "recovery": {
+      "mfs_seconds": 1.978,
+      "gui_seconds": 2.146,
+      "readback": "proof-7-ok",
+      "guest_exit": 0
+    }
+  },
+  "preliminary_riscv64_concurrent_build": {
+    "start": {
+      "kernel_sha256": "a7cd5903bad278898b85e0788ad9a334f721f352c7f7c5b07fe1ba778e2be963",
+      "arch": "riscv64"
+    },
+    "desktop-ready": {
+      "elapsed_seconds": 1.451
+    },
+    "online": {
+      "seconds": 1.452,
+      "switches": 9629,
+      "degraded": false,
+      "seed_sha256": "29218ad8ec34c550b6ab01e4c134c35eafcce9ddb6af8049b62663b68a441292"
+    },
+    "idle": {
+      "ipc_per_second": 220.8,
+      "qemu_cpu_percent": 6.63,
+      "sample_seconds": 3.017,
+      "free_frames": 41899,
+      "free_frame_change": 0
+    },
+    "write-fsync": {
+      "milliseconds": [1456.1, 15.96, 23.43, 15.55, 21.04, 20.91, 32.28, 47.42],
+      "readbacks": 8
+    },
+    "recovery": {
+      "mfs_seconds": 2.134,
+      "gui_seconds": 2.344,
+      "readback": "proof-7-ok",
+      "guest_exit": 0
+    }
+  }
+}

@@ -9,6 +9,13 @@ per-connection payload frame; the final readiness marker is:
 [ssh] sshd ready address=10.0.2.15 port=22 auth=publickey accounts=persistent
 ```
 
+When no connection is ready, sshd waits 20 ms before checking again.
+On a busy read or write it yields up to eight times to handle short bursts,
+then sleeps for 1, 2, 4 and at most 8 ms per retry, bounded by the existing
+I/O deadline. Netd disables Nagle's algorithm on SSH sockets so a short
+prompt can follow an echo without waiting for an acknowledgement.
+The outbound TCP socket pool retains its existing settings.
+
 ## Authentication and connection
 
 The image build creates a local Ed25519 client key at `build/ssh/id_ed25519`

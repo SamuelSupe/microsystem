@@ -16,7 +16,7 @@ struct Recovery {
 
 pub struct Supervisor {
     recovery: [Recovery; service::NAMES.len()],
-    next_poll: u64,
+    pub(super) next_poll: u64,
     configured: (u64, u64),
 }
 

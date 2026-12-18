@@ -7,7 +7,6 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
 use core::panic::PanicInfo;
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use microsystem_abi::{
     FilesystemStatsV1, Message, Status, SystemStats, boot_cap, gui, network, process, protocol,
     time,
@@ -22,8 +21,6 @@ const COMMAND_BYTES: usize = 512;
 const HISTORY_ENTRIES: usize = 32;
 const SHARED_TEXT_MAGIC: u64 = 0x5445_524d_5348_4152;
 const CLEAR_REPLY: u16 = 1;
-static CANCEL_MASK: AtomicU64 = AtomicU64::new(1);
-static CANCEL_PENDING: AtomicBool = AtomicBool::new(false);
 
 struct TerminalState {
     cwd: String,
@@ -119,12 +116,10 @@ fn execute(request: &Message, state: &mut TerminalState) -> Message {
     } else {
         1
     };
-    CANCEL_MASK.store(mask, Ordering::Relaxed);
     // Preserve an early cancel for this job while draining delayed cancels
     // from the preceding command.
     let cancelled = microsystem_user_rt::notification_poll(boot_cap::GUI_TERMINAL_NOTIFICATION)
         .is_ok_and(|bits| bits & mask != 0);
-    CANCEL_PENDING.store(cancelled, Ordering::Relaxed);
     let mut output = Text::new();
     match parse(command) {
         Ok(Command::Empty) => {}
@@ -188,12 +183,12 @@ app [list|info|install|update|rollback|run|exec]\nuser [list|whoami|add|role|ena
         }
         Ok(Command::Date) => write_date(&mut output),
         Ok(Command::Sleep(value)) => match parse_duration_ns(value) {
-            Some(duration) if sleep_ns(duration).is_ok() => {}
+            Some(duration) if duration == 0 || (!cancelled && wait_elapsed(mask, duration)) => {}
             Some(_) => output.push(b"sleep: interrupted or failed\n"),
             None => output.push(b"sleep: invalid duration\n"),
         },
         Ok(Command::Kill { pid, status }) => write_kill(&mut output, pid, status),
-        Ok(Command::Wait(pid)) => write_wait(&mut output, pid),
+        Ok(Command::Wait(pid)) => write_wait(&mut output, pid, mask, cancelled),
         Ok(Command::Ls(path)) => with_path(state, path, &mut output, |path, output| {
             fs_read_to_text(FsOperation::List, path, output)
         }),
@@ -483,16 +478,16 @@ fn write_kill(output: &mut Text, pid: &str, status: Option<&str>) {
     }
 }
 
-fn write_wait(output: &mut Text, pid: &str) {
+fn write_wait(output: &mut Text, pid: &str, mask: u64, cancelled: bool) {
     let Ok(pid) = pid.parse::<u64>() else {
         output.push(b"wait: invalid pid\n");
         return;
     };
+    if cancelled {
+        output.push(b"wait: interrupted\n");
+        return;
+    }
     loop {
-        if command_cancelled() {
-            output.push(b"wait: interrupted\n");
-            return;
-        }
         let mut request = Message::new(protocol::PROCESS, process::Operation::Wait as u16);
         request.words[0] = pid;
         let mut reply = Message::new(protocol::PROCESS, 0);
@@ -508,7 +503,10 @@ fn write_wait(output: &mut Text, pid: &str) {
                 return;
             }
             value if value == Status::Busy as i64 => {
-                let _ = microsystem_user_rt::yield_now();
+                if !wait_elapsed(mask, 5_000_000) {
+                    output.push(b"wait: interrupted\n");
+                    return;
+                }
             }
             _ => {
                 output.push(b"wait: process not found\n");
@@ -551,22 +549,18 @@ fn parse_duration_ns(value: &str) -> Option<u64> {
     amount.checked_mul(multiplier)
 }
 
-fn sleep_ns(mut duration: u64) -> Result<(), Status> {
-    while duration != 0 {
-        if command_cancelled() {
-            return Err(Status::TimedOut);
-        }
-        let chunk = duration.min(50_000_000);
-        time_request(time::Operation::Sleep, chunk)?;
-        duration -= chunk;
-    }
-    Ok(())
-}
-
-fn command_cancelled() -> bool {
-    CANCEL_PENDING.swap(false, Ordering::Relaxed)
-        || microsystem_user_rt::notification_poll(boot_cap::GUI_TERMINAL_NOTIFICATION)
-            .is_ok_and(|bits| bits & CANCEL_MASK.load(Ordering::Relaxed) != 0)
+fn wait_elapsed(mask: u64, duration: u64) -> bool {
+    let Ok(now) = microsystem_user_rt::clock_now() else {
+        return false;
+    };
+    matches!(
+        microsystem_user_rt::notification_wait_masked(
+            boot_cap::GUI_TERMINAL_NOTIFICATION,
+            mask,
+            now.saturating_add(duration),
+        ),
+        Err(Status::TimedOut)
+    )
 }
 
 fn write_date(output: &mut Text) {

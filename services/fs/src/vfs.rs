@@ -135,7 +135,7 @@ impl<D: BlockDevice> Vfs<D> {
         if self.namespace_busy(&from) || self.namespace_busy(&to) {
             return Err(Error::Busy);
         }
-        let (source, from, source_ro, _) = self.resolve(&from);
+        let (source, from, source_ro, point) = self.resolve(&from);
         let (target, to, target_ro, _) = self.resolve(&to);
         if !Rc::ptr_eq(&source, &target) {
             return Err(Error::CrossDevice);
@@ -147,7 +147,7 @@ impl<D: BlockDevice> Vfs<D> {
         if replace {
             filesystem.replace_file(&from, &to)
         } else {
-            filesystem.rename(&from, &to)
+            filesystem.rename_in_mount(&from, &to, point.len())
         }
     }
 

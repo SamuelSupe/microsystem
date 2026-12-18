@@ -75,13 +75,23 @@ either `target=old,temp=new` or `target=new,temp=absent`; retry ends at
 `target=new,temp=absent`. Renaming a directory into its own descendant is
 rejected before any dirty mutation is queued.
 
-The materialized-paths review keeps single-path `view_before` operations
-(`read`, metadata, `put`, `mkdir` and `rename`) from cloning the whole
-`BTreeMap` or file bodies. `list` materializes only `BTreeSet` paths, and
-`stat` reads `Metadata` without copying file data. Chained directory rename,
-old-name recreation, nested remove and a second rename are resolved through
-the same ordered view and remain correct after sync/remount. These bounded
-changes do not alter the MFS1 transaction, security or resource limits.
+Single-path lookup walks dirty mutations backwards once for both the node
+and its attributes. Reversing a rename updates the search path iteratively,
+keeping stack use independent of the number of pending renames. Directory
+listing scans the committed prefix directly when clean and materializes a
+bounded vector of paths when dirty. Before a directory name grows, MFS1
+checks each surviving descendant against the 255-byte path limit, including
+the mount prefix. An overflow returns `NameTooLong` before queuing the move.
+
+Consecutive writes to the same file may replace a trailing `Put` and its
+attributes. Consecutive attribute updates to the same path also coalesce.
+The first intervening operation on a different path ends the run, preserving
+the prefix that a later path-specific `fsync` can commit. Within a single
+`write_ranges` transaction, contiguous ranges can share a segment-sized
+`Patch` record. Overlapping ranges remain ordered so later bytes win.
+The file service copies borrowed read slices directly into the caller's
+frame and transfers ownership of the buffer used for `Copy`. These changes
+use the existing disk format and commit protocol.
 
 The public FileService operation numbers are `Stat=1`, `List=2`, `Read=3`,
 `Write=4`, `Mkdir=5`, `Sync=6`, `Open=7`, `Fsync=8`, `Rename=9`, `Unlink=10`,

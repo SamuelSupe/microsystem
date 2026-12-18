@@ -163,6 +163,18 @@ The [16550 receive trigger](https://github.com/qemu/qemu/blob/v10.0.2/hw/char/se
 affects how many bytes the host can supply at once. A polled read can still
 return a single available character immediately.
 
+On AArch64, the serial shell can wait for PL011 receive or receive-timeout
+interrupts after an empty read. The kernel uses the selected UART's level-high
+SPI when the device tree supplies one within the GIC range and separate from
+PCI INTx. It arms the interrupt before rechecking the FIFO to cover input
+arriving between the read and the wait. The handler masks the level source
+before notifying the shell and leaves all bytes for the console service.
+The shell keeps its 2 ms deadline for short fragments or missed interrupts.
+Unsupported configurations and the 16550 paths retain timed polling.
+When booting from an external device tree, the kernel walks the root's
+children to find CPUs and reserved memory even when QEMU has left padding
+tokens between nodes while replacing the RAM description.
+
 The console reads up to 32 bytes into each IPC reply and stops at the first
 line ending. This preserves the boundary between a shell command and input
 intended for the next consumer. While the Mica REPL evaluates a line, polling
@@ -177,6 +189,13 @@ IPC with `Io`, and restores the service's fixed boot grants on restart. Runtime
 caps and mappings are reclaimed before reloading an image. VirtIO block must
 acknowledge controller reset and complete IOMMU unmapping before DMA memory is
 released; failed quiescence pins the memory and disables automatic restart.
+
+During revocation and final cleanup, the kernel groups physically consecutive
+pages of a frame region under the scheduler lock. It scans the affected page
+tables once per run, clears all matching aliases and invalidates each changed
+address space before freeing any backing pages. Physical holes and allocator
+wraps start new runs. Revocation still preserves mappings when the task
+retains mapping rights through another capability.
 
 Init stops dependent services and script sessions, then restarts in dependency
 order. Startup has a 120-second limit. Recovery waits 1, 2, 4, 8, 16 and then
@@ -244,6 +263,8 @@ MMIO, block or IRQ capabilities.
 
 ## IPC and capabilities
 
+Each endpoint has a bounded FIFO of synchronous callers. The kernel stores
+only task indices in the queue and stages capability transfers on delivery.
 Every task has one current reply target. Servers polling multiple endpoints
 finish that reply before receiving another call. Init drains up to eight calls
 per endpoint per pass. Windowd and netd service active peers without waiting for
@@ -396,7 +417,12 @@ This timing is specific to the emulated target.
 
 Idle init, netd and windowd wait for either a queued call or their next poll
 deadline. The scheduler wakes an IPC waiter as part of queueing a synchronous
-request. Timed user sleeps keep their original deadline.
+request. Init chooses the earliest of supervision, identity and cleanup
+deadlines. It also checks for process exits every 2 ms while script sessions
+are active. Serial and desktop `sleep` park their own tasks so that init can
+continue answering process and time requests. A busy process wait retries
+after 2 ms in the serial shell and sshd, or after a cancellable 5 ms wait
+in Terminal.
 
 ### AArch64 FP/Advanced SIMD context
 

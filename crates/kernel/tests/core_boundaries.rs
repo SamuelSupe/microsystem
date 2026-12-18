@@ -243,6 +243,21 @@ fn firmware_low_memory_stays_reserved_after_main_ram_exhaustion() {
 }
 
 #[test]
+fn frame_cleanup_respects_holes_and_allocator_wrap() {
+    use microsystem_kernel::memory::frame_runs;
+
+    let mut allocator = FrameAllocator::empty();
+    allocator.initialize(0x1000, 7 * PAGE_SIZE).unwrap();
+    let other_owner = allocator.allocate().unwrap();
+    allocator.reserve(0x4000, PAGE_SIZE).unwrap();
+    let mut pages: Vec<_> = (0..5).map(|_| allocator.allocate().unwrap()).collect();
+    allocator.release(other_owner).unwrap();
+    pages.push(allocator.allocate().unwrap());
+    let runs: Vec<_> = frame_runs(pages.into_iter()).collect();
+    assert_eq!(runs, [0x2000..=0x3000, 0x5000..=0x7000, 0x1000..=0x1000]);
+}
+
+#[test]
 fn mapping_validation_enforces_alignment_and_w_x() {
     let valid = Mapping {
         virtual_address: 0x4000,
@@ -364,6 +379,26 @@ fn scheduler_preempts_and_wakes_threads_without_losing_fifo_order() {
     assert_eq!(scheduler.schedule(0), None);
     scheduler.wake(second).unwrap();
     assert_eq!(scheduler.schedule(0), Some(second));
+}
+
+#[test]
+fn cancelled_senders_leave_fifo_order_and_room_for_reused_slots() {
+    let mut queue = EndpointQueue::<4, usize>::new();
+    for task in 0..4 {
+        queue.send(task).unwrap();
+    }
+    assert_eq!(queue.receive(), Some(0));
+    queue.send(4).unwrap();
+    queue.remove(2);
+    queue.remove(1);
+    queue.remove(1);
+    queue.send(2).unwrap();
+    queue.send(1).unwrap();
+    for expected in [3, 4, 2, 1] {
+        assert_eq!(queue.front(), Some(expected));
+        assert_eq!(queue.receive(), Some(expected));
+    }
+    assert_eq!(queue.front(), None);
 }
 
 #[test]

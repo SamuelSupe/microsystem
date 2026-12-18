@@ -136,6 +136,10 @@ extern "C" fn kernel_main(dtb_physical: usize) -> ! {
             arch::selected::shutdown(false)
         }
     };
+    #[cfg(target_arch = "aarch64")]
+    if let Some(irq) = platform.uart_irq {
+        arch::selected::interrupt::bind_console_irq(interrupt_base, irq);
+    }
     let wait_start = arch::selected::counter();
     while arch::selected::counter().wrapping_sub(wait_start) < timer_frequency / 50 {
         core::hint::spin_loop();

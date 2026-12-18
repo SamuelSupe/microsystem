@@ -14,6 +14,22 @@ pub struct PhysicalRange {
 
 const EMPTY_RANGE: PhysicalRange = PhysicalRange { base: 0, bytes: 0 };
 
+/// Group adjacent physical page bases in allocation order. A hole or an
+/// allocator wrap starts a new run, so no intervening frame is included.
+pub fn frame_runs(
+    frames: impl Iterator<Item = u64>,
+) -> impl Iterator<Item = core::ops::RangeInclusive<u64>> {
+    let mut frames = frames.peekable();
+    core::iter::from_fn(move || {
+        let first = frames.next()?;
+        let mut last = first;
+        while let Some(next) = frames.next_if(|&next| last.checked_add(PAGE_SIZE) == Some(next)) {
+            last = next;
+        }
+        Some(first..=last)
+    })
+}
+
 pub struct FrameAllocator {
     ranges: [PhysicalRange; MAX_MEMORY_REGIONS],
     range_count: usize,

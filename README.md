@@ -192,6 +192,8 @@ the allocator can grow beyond its initial heap and reclaim large allocations.
 Run `make test-perf` for a repeatable QEMU measurement of desktop startup,
 idle IPC calls, eight write-and-fsync operations and a verified storage restart.
 See the [measurement notes](docs/desktop-performance.md) for the workload and results.
+Use `MICROSYSTEM_BENCH_SSH=1 make test-perf` to include idle CPU use and command
+latency in a live SSH session. See the [system comparison](docs/system-performance.md).
 
 Run `make test-recovery` for service recovery and command cancellation on an
 isolated disk. `make test-flush` checks slow and stalled disk flushes, remount,

@@ -1,5 +1,7 @@
 # MicroSystem 桌面、性能与恢复验证
 
+后续的 IPC、SSH 和存储对照实验见 [12 月 18 日系统性能与稳定性报告](system-performance.md)。
+
 2026 年 12 月 12 日 · 本地 OrbStack · QEMU TCG · 2 个虚拟 CPU · 256 MiB 内存
 
 [桌面截图](assets/microsystem-vnc.png) · [中文阅读器](assets/microsystem-reader.png) · [交互与快捷键](gui.md) · [逐轮数据](assets/desktop-benchmarks.json) · [构建与运行](runbook.md#build-and-run)

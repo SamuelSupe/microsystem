@@ -7,6 +7,7 @@ import re
 import hashlib
 import shutil
 import socket
+import select
 import subprocess
 import time
 import http.server
@@ -23,6 +24,14 @@ if arch not in profiles: raise SystemExit('unsupported architecture')
 target, machine, cpu = profiles[arch]
 kernel = root / ('target/' + target + '/release/microsystem-kernel')
 benchmark = os.environ.get('MICROSYSTEM_RECOVERY_PERF_ONLY') == '1'
+benchmark_ssh = benchmark and os.environ.get('MICROSYSTEM_BENCH_SSH') == '1'
+if benchmark:
+    try:
+        benchmark_writes = int(os.environ.get('MICROSYSTEM_BENCH_WRITES') or '8')
+    except ValueError:
+        raise SystemExit('benchmark writes must be 1..1024')
+    if not 1 <= benchmark_writes <= 1024:
+        raise SystemExit('benchmark writes must be 1..1024')
 late_join = os.environ.get('MICROSYSTEM_LATE_JOIN_KERNEL')
 if late_join:
     if arch != 'riscv64':
@@ -68,7 +77,7 @@ for device, address, options in [
     ('virtio-rng-pci', 7, 'rng=rng0,'),
 ]:
     arguments += ['-device', f'{device},{options}disable-legacy=on,iommu_platform=on,romfile=,addr={address}']
-if identity_only:
+if identity_only or benchmark_ssh:
     arguments[arguments.index('user,id=net0,restrict=off')] = 'user,id=net0,restrict=off,hostfwd=tcp:127.0.0.1:2228-:22'
 if network_only:
     arguments += ['-netdev', 'user,id=net1,net=10.0.3.0/24,ipv6-net=fec1::/64,restrict=off',
@@ -167,6 +176,37 @@ def shutdown_guest():
     if guest.returncode != (33 if arch == 'x86_64' else 0):
         raise RuntimeError(f'unexpected guest exit: {guest.returncode}')
 
+def ssh_args(user, command):
+    private_key = root / 'build/ssh/id_ed25519'
+    private_key.chmod(0o600)
+    return ['ssh', '-F', '/dev/null', '-T', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
+            '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=8',
+            '-i', str(private_key), '-p', '2228', user + '@127.0.0.1', command]
+
+def ssh_prompt(session):
+    output = bytearray()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if select.select([session.stdout], [], [], 1)[0]:
+            data = os.read(session.stdout.fileno(), 4096)
+            if not data:
+                break
+            output.extend(data)
+            if b'micro> ' in output:
+                return output
+    raise RuntimeError(f'live SSH shell missing prompt: {output!r}')
+
+def live_shell(user):
+    session = subprocess.Popen(ssh_args(user, '')[:-1], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        ssh_prompt(session)
+        return session
+    except BaseException:
+        session.kill()
+        session.wait()
+        raise
+
 def benchmark_desktop():
     # Include boot and recovery in the result, even if a later phase fails.
     ready = wait_marker(b'online=13/13 switches=')
@@ -193,28 +233,61 @@ def benchmark_desktop():
         except (OSError, ValueError, IndexError):
             return None
 
+    def measure_idle(phase):
+        start, free, calls = sample()
+        cpu_start = qemu_cpu_seconds()
+        time.sleep(3)
+        end, after, total = sample()
+        cpu_end = qemu_cpu_seconds()
+        elapsed = end - start
+        cpu_percent = None
+        if cpu_start is not None and cpu_end is not None:
+            cpu_percent = round(100 * (cpu_end - cpu_start) / elapsed, 2)
+        print(json.dumps({'phase': phase, 'ipc_per_second': round((total - calls) / elapsed, 1),
+                          'qemu_cpu_percent': cpu_percent, 'sample_seconds': round(elapsed, 3),
+                          'free_frames': free, 'free_frame_change': after - free}), flush=True)
+
     time.sleep(1.5)
-    start, free, calls = sample()
-    cpu_start = qemu_cpu_seconds()
-    time.sleep(3)
-    end, after, total = sample()
-    cpu_end = qemu_cpu_seconds()
-    elapsed = end - start
-    cpu_percent = None
-    if cpu_start is not None and cpu_end is not None:
-        cpu_percent = round(100 * (cpu_end - cpu_start) / elapsed, 2)
-    print(json.dumps({'phase': 'idle', 'ipc_per_second': round((total - calls) / elapsed, 1),
-                      'qemu_cpu_percent': cpu_percent, 'sample_seconds': round(elapsed, 3),
-                      'free_frames': free, 'free_frame_change': after - free}), flush=True)
+    measure_idle('idle')
+    if benchmark_ssh:
+        session = live_shell('micro')
+        try:
+            measure_idle('ssh-idle')
+            latencies = []
+            for _ in range(16):
+                start = time.monotonic()
+                session.stdin.write(b'uptime\n')
+                session.stdin.flush()
+                if b'uptime:' not in ssh_prompt(session):
+                    raise RuntimeError('SSH shell did not execute uptime')
+                latencies.append(round(1000 * (time.monotonic() - start), 2))
+                time.sleep(0.05)
+            session.communicate(b'exit\n', timeout=15)
+            if session.returncode != 0:
+                raise RuntimeError(f'SSH shell exited with status {session.returncode}')
+            print(json.dumps({'phase': 'ssh-uptime', 'milliseconds': latencies}), flush=True)
+        finally:
+            if session.poll() is None:
+                session.kill()
+                session.wait()
     samples = []
-    for n in range(8):
+    fsync_samples = []
+    cpu_start = qemu_cpu_seconds()
+    for n in range(benchmark_writes):
         value = f'proof-{n}-ok'
         start = time.monotonic()
         serial('write /proof ' + value, b'write: ok', 20)
+        sync_start = time.monotonic()
         serial('fsync /proof', b'fsync: ok', 20)
-        samples.append(round(1000 * (time.monotonic() - start), 2))
+        end = time.monotonic()
+        samples.append(round(1000 * (end - start), 2))
+        fsync_samples.append(round(1000 * (end - sync_start), 2))
         serial('cat /proof', b'\n' + value.encode() + b'\r\n', 20)
-    print(json.dumps({'phase': 'write-fsync', 'milliseconds': samples, 'readbacks': len(samples)}), flush=True)
+    cpu_end = qemu_cpu_seconds()
+    cpu_seconds = None if cpu_start is None or cpu_end is None else round(cpu_end - cpu_start, 3)
+    print(json.dumps({'phase': 'write-fsync', 'milliseconds': samples,
+        'fsync_command_milliseconds': fsync_samples, 'readbacks': len(samples),
+        'qemu_cpu_seconds_with_readbacks': cpu_seconds}), flush=True)
     before = len(serial_contents())
     start = time.monotonic()
     serial('service restart block', b'service: block accepted', 20)
@@ -448,12 +521,6 @@ try:
         if not 1 <= reconnects <= 2048:
             raise RuntimeError('identity reconnects must be 1..2048')
         wait_marker(b'[identity] accounts loaded roles=enforced')
-        private_key = root / 'build/ssh/id_ed25519'
-        private_key.chmod(0o600)
-        def ssh_args(user, command):
-            return ['ssh', '-F', '/dev/null', '-T', '-o', 'BatchMode=yes', '-o', 'IdentitiesOnly=yes',
-                '-o', 'StrictHostKeyChecking=no', '-o', 'UserKnownHostsFile=/dev/null', '-o', 'ConnectTimeout=8',
-                '-i', str(private_key), '-p', '2228', user + '@127.0.0.1', command]
         def ssh(user, command, expected=None):
             result = subprocess.run(ssh_args(user, command), capture_output=True, timeout=45)
             if expected is not None and (result.returncode != 0 or expected not in result.stdout):
@@ -481,22 +548,6 @@ try:
         if ssh('alice', 'uptime').returncode == 0:
             raise RuntimeError('disabled account authenticated')
         serial('user enable alice', b'user: enable saved')
-        import select
-        def live_shell(user):
-            session = subprocess.Popen(ssh_args(user, '')[:-1], stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            ready = b''
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
-                if select.select([session.stdout], [], [], 1)[0]:
-                    ready += os.read(session.stdout.fileno(), 4096)
-                if b'micro> ' in ready:
-                    return session
-                if session.poll() is not None:
-                    break
-            session.kill()
-            session.wait()
-            raise RuntimeError('live SSH shell did not authenticate')
         live = live_shell('alice')
         serial('user key-remove alice 0', b'user: key-remove saved')
         if live.wait(timeout=15) == 0: raise RuntimeError('revoked live SSH session did not terminate')
@@ -710,6 +761,44 @@ try:
         raise SystemExit(0)
 
     service_state('terminal', 1)
+    # Both shells use init for uptime. A serial sleep must park the caller
+    # without tying up the process broker or delaying the GUI's request.
+    before = len(serial_contents())
+    sleep_start = time.monotonic()
+    serial('sleep 5s', b'sleep 5s\r\n')
+    terminal('uptime', b'[gui] terminal command executed name=uptime')
+    if b'micro> ' in serial_contents()[before:]:
+        raise RuntimeError('serial sleep ended before concurrent GUI uptime')
+    # A byte queued during sleep must survive until the next command, without
+    # waking the unrelated sleep. Complete the line after the shell parks again.
+    guest.stdin.write(b'u')
+    guest.stdin.flush()
+    wait_marker(b'micro> ', before, 10)
+    if time.monotonic() - sleep_start < 4.9:
+        raise RuntimeError('serial input interrupted sleep')
+    time.sleep(0.1)
+    serial('ptime', b'uptime:', 10)
+
+    # Cancelling wait leaves the child alive and available to another waiter.
+    before = len(serial_contents())
+    contents = serial('app exec /.system/examples/native/spinner.elf', b'immutable-copy=true')
+    pid = re.search(rb'filesystem ELF loaded pid=(\d+) immutable-copy=true', contents[before:])
+    if not pid:
+        raise RuntimeError('missing spinner PID')
+    pid = pid.group(1).decode()
+    before = len(serial_contents())
+    terminal('wait ' + pid)
+    completed = b'[gui] terminal command completed asynchronous=true'
+    if completed in serial_contents()[before:]:
+        raise RuntimeError('wait returned while the spinner was running')
+    key('ctrl', True)
+    key('c', True)
+    key('c', False)
+    key('ctrl', False)
+    wait_marker(completed, before, 10)
+    serial('kill ' + pid, b'kill: pid=')
+    serial('wait ' + pid, f'wait: pid={pid} status=-15'.encode())
+
     # Native code must be loaded from a versioned filesystem image.
     serial('app install sample one /.system/examples/native/counter.elf 8 stats', b'app: installed sample version=one')
     serial('app run sample', b'immutable-copy=true')
@@ -838,7 +927,9 @@ try:
     qmp('screendump', {'filename': str(root / ('target/' + artifact + '-restored.png')), 'format': 'png'})
     shutdown_guest()
     print(json.dumps({'physical_oom_atomic': True, 'memory_reusable_after_pressure': True, 'native_install_update_rollback': True, 'native_corruption_rejected': True, 'async_cancel': True, 'terminal_reconnect': True, 'db_hold_resume': True,
-        'network_restart': True, 'storage_dependency_recovery': True, 'guest_exit': guest.returncode}))
+        'concurrent_uptime': True, 'fragmented_input_during_sleep': True,
+        'wait_cancel': True, 'network_restart': True,
+        'storage_dependency_recovery': True, 'guest_exit': guest.returncode}))
 
 finally:
     if flush_only:

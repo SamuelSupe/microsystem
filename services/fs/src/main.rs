@@ -523,8 +523,8 @@ fn handle_fs(
         Ok(path) => path,
         Err(status) => return status,
     };
-    let created = filesystem.metadata(&checked) == Err(Error::NotFound)
-        && matches!(request.opcode, value if value == FsOperation::Write as u16 || value == FsOperation::Append as u16 || value == FsOperation::Mkdir as u16);
+    let created = matches!(request.opcode, value if value == FsOperation::Write as u16 || value == FsOperation::Append as u16 || value == FsOperation::Mkdir as u16)
+        && filesystem.metadata(&checked) == Err(Error::NotFound);
     if request.opcode == FsOperation::Stats as u16 {
         return write_filesystem_stats(
             filesystem,
@@ -623,11 +623,16 @@ fn handle_fs(
             .and_then(|entries| encode_listing(entries, BLOCK_SIZE))
             .and_then(|output| write_shared(shared_address, &output, reply)),
         value if value == FsOperation::Read as u16 => request_path(request, &path, open_files)
-            .and_then(|path| filesystem.read(&path))
-            .and_then(|bytes| write_shared(shared_address, &bytes, reply)),
-        value if value == FsOperation::ReadRange as u16 => require_path(&path)
-            .and_then(|path| filesystem.read_range(path, request.words[2] as usize, BLOCK_SIZE))
-            .and_then(|bytes| write_shared(shared_address, &bytes, reply)),
+            .and_then(|path| {
+                filesystem.with_read_slice(&path, 0, usize::MAX, |bytes| {
+                    write_shared(shared_address, bytes, reply)
+                })
+            }),
+        value if value == FsOperation::ReadRange as u16 => require_path(&path).and_then(|path| {
+            filesystem.with_read_slice(path, request.words[2] as usize, BLOCK_SIZE, |bytes| {
+                write_shared(shared_address, bytes, reply)
+            })
+        }),
         value if value == FsOperation::Write as u16 => {
             request_path(request, &path, open_files).and_then(|path| filesystem.write(&path, &data))
         }
@@ -638,7 +643,7 @@ fn handle_fs(
                 return Err(Error::AlreadyExists);
             }
             let bytes = filesystem.read(source)?;
-            filesystem.write(destination, &bytes)
+            filesystem.write_owned(destination, bytes)
         }),
         value if value == FsOperation::WriteRange as u16 => require_path(&path)
             .and_then(|path| write_range(filesystem, path, request.words[2], &data)),
@@ -693,7 +698,7 @@ fn handle_fs(
         value if value == FsOperation::Close as u16 => open_files.close(request.words[2]),
         _ => return Status::Invalid,
     };
-    if result.is_ok() && created {
+    if result.is_ok() && created && request.opcode != FsOperation::Append as u16 {
         if let Err(error) = microsystem_fs::access::own_created(filesystem, actor, &checked) {
             return map_fs_error(error);
         }
@@ -839,8 +844,8 @@ fn handle_script_fs(
         ) {
             return status;
         }
-        let created = filesystem_service.metadata(&resolved_path) == Err(Error::NotFound)
-            && matches!(operation, value if value == FsOperation::Write as u16 || value == FsOperation::WriteAtomic as u16 || value == FsOperation::Mkdir as u16);
+        let created = matches!(operation, value if value == FsOperation::Write as u16 || value == FsOperation::WriteAtomic as u16 || value == FsOperation::Mkdir as u16)
+            && filesystem_service.metadata(&resolved_path) == Err(Error::NotFound);
         let outcome = match operation {
             value if value == FsOperation::Stat as u16 => {
                 stat_path(filesystem_service, &resolved_path, reply)
@@ -849,16 +854,17 @@ fn handle_script_fs(
                 .list(&resolved_path)
                 .and_then(|entries| encode_listing(entries, script::BROKER_BYTES))
                 .and_then(|output| write_script_payload(&output, reply)),
-            value if value == FsOperation::Read as u16 => filesystem_service
-                .read(&resolved_path)
-                .and_then(|bytes| write_script_payload(&bytes, reply)),
-            value if value == FsOperation::ReadRange as u16 => filesystem_service
-                .read_range(
-                    &resolved_path,
-                    request.words[2] as usize,
-                    script::BROKER_BYTES,
-                )
-                .and_then(|bytes| write_script_payload(&bytes, reply)),
+            value if value == FsOperation::Read as u16 => {
+                filesystem_service.with_read_slice(&resolved_path, 0, usize::MAX, |bytes| {
+                    write_script_payload(bytes, reply)
+                })
+            }
+            value if value == FsOperation::ReadRange as u16 => filesystem_service.with_read_slice(
+                &resolved_path,
+                request.words[2] as usize,
+                script::BROKER_BYTES,
+                |bytes| write_script_payload(bytes, reply),
+            ),
             value if value == FsOperation::Write as u16 => {
                 filesystem_service.write(&resolved_path, &data)
             }

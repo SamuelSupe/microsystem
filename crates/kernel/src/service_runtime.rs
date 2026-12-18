@@ -17,7 +17,8 @@ use microsystem_abi::{
 };
 use microsystem_kernel::capability::{Capability, CapabilityTable, MAX_CAPABILITIES};
 use microsystem_kernel::elf::{ElfImage, USER_MIN};
-use microsystem_kernel::ipc::ReplySlot;
+use microsystem_kernel::ipc::{EndpointQueue, ReplySlot};
+use microsystem_kernel::memory::frame_runs;
 
 #[path = "virtual_memory.rs"]
 mod virtual_memory;
@@ -167,6 +168,9 @@ const APPLICATION_ENDPOINT_NODE: u32 = 51;
 const NETWORK_FILESYSTEM_FRAME_NODE: u32 = 52;
 const IDENTITY_SNAPSHOT_NODE: u32 = 53;
 const IDENTITY_ENDPOINT_NODE: u32 = 54;
+#[cfg(target_arch = "aarch64")]
+const CONSOLE_RX_NODE: u32 = 55;
+const CONSOLE_RX_OBJECT: u32 = 96;
 
 struct NativeScratch(UnsafeCell<[u8; microsystem_abi::application::MAX_IMAGE_BYTES]>);
 unsafe impl Sync for NativeScratch {}
@@ -332,10 +336,10 @@ enum ThreadState {
     },
 }
 
-#[derive(Clone, Copy)]
-struct Endpoint {
-    pending: Option<usize>,
-}
+// A synchronous sender is parked until delivery or cancellation. Keep just
+// its task index here; its message already lives in State::requests.
+const _: () = assert!(TASK_COUNT <= u8::MAX as usize + 1);
+type Endpoint = EndpointQueue<TASK_COUNT, u8>;
 
 #[derive(Clone, Copy)]
 struct CapTransfer {
@@ -348,16 +352,12 @@ struct CapTransfer {
     moved: [bool; MESSAGE_CAPS],
 }
 
-impl Endpoint {
-    const EMPTY: Self = Self { pending: None };
-}
-
 static MEMORY: MemoryCell = MemoryCell(UnsafeCell::new([ptr::null_mut(); TASK_COUNT]));
 static STARTS: StartCell = StartCell(UnsafeCell::new([Start::EMPTY; TASK_COUNT]));
 static STATE: StateCell = StateCell(UnsafeCell::new(State {
     contexts: [Context::EMPTY; TASK_COUNT],
     threads: [ThreadState::Runnable; TASK_COUNT],
-    endpoints: [Endpoint::EMPTY; ENDPOINT_COUNT],
+    endpoints: [Endpoint::new(); ENDPOINT_COUNT],
     reply_to: [None; TASK_COUNT],
     requests: [Message::new(0, 0); TASK_COUNT],
     async_replies: [ReplySlot::Idle; TASK_COUNT],
@@ -389,6 +389,7 @@ static CAPS: CapCell = CapCell(UnsafeCell::new(
 static NEXT_OBJECT: AtomicU32 = AtomicU32::new(100);
 static NEXT_DERIVATION: AtomicU32 = AtomicU32::new(1000);
 static DEVICE_NOTIFICATION: AtomicU64 = AtomicU64::new(0);
+static CONSOLE_RX: AtomicU64 = AtomicU64::new(0);
 static DEVICE_IRQ_BOUND: AtomicBool = AtomicBool::new(false);
 static DEVICE_IRQ_ACKS: AtomicU64 = AtomicU64::new(0);
 static NOTIFICATION_BLOCKS: AtomicU64 = AtomicU64::new(0);
@@ -529,7 +530,7 @@ pub fn run() -> ! {
     // This frame remains below every exception until the CPU shuts down. A
     // whole-State temporary would consume most of the 64 KiB kernel stack.
     state.threads.fill(ThreadState::Exited);
-    state.endpoints.fill(Endpoint::EMPTY);
+    state.endpoints.fill(Endpoint::new());
     state.reply_to.fill(None);
     state.requests.fill(Message::new(0, 0));
     state.async_replies.fill(ReplySlot::Idle);
@@ -924,7 +925,7 @@ pub fn sleep_until(frame: &mut ExceptionFrame) -> u64 {
                 .endpoints
                 .iter()
                 .zip(ENDPOINT_OWNERS)
-                .any(|(endpoint, owner)| owner == task && endpoint.pending.is_some()))
+                .any(|(endpoint, owner)| owner == task && !endpoint.is_empty()))
     {
         frame.registers[0] = 0;
         return 0;
@@ -980,7 +981,9 @@ pub fn handle_notification(frame: &mut ExceptionFrame, syscall: u64) -> Option<u
         }
         return Some(0);
     }
-    if notification.object == DEVICE_NOTIFICATION_OBJECT && task != BLOCK_TASK {
+    if (notification.object == DEVICE_NOTIFICATION_OBJECT && task != BLOCK_TASK)
+        || (notification.object == CONSOLE_RX_OBJECT && task != SHELL_TASK)
+    {
         frame.registers[0] = Status::AccessDenied as i64 as u64;
         return Some(0);
     }
@@ -1007,6 +1010,12 @@ pub fn handle_notification(frame: &mut ExceptionFrame, syscall: u64) -> Option<u
 
     if syscall == 34 {
         frame.registers[0] = Status::Busy as i64 as u64;
+        return Some(0);
+    }
+
+    #[cfg(target_arch = "aarch64")]
+    if notification.object == CONSOLE_RX_OBJECT && mask & 1 != 0 && crate::uart::arm_receive() {
+        frame.registers[0] = 1;
         return Some(0);
     }
 
@@ -1574,7 +1583,16 @@ pub fn notify_device_irq() {
     if !DEVICE_IRQ_BOUND.load(Ordering::Acquire) {
         return;
     }
-    DEVICE_NOTIFICATION.fetch_or(1, Ordering::Release);
+    publish_irq(&DEVICE_NOTIFICATION);
+}
+
+#[cfg(target_arch = "aarch64")]
+pub fn notify_console_rx() {
+    publish_irq(&CONSOLE_RX);
+}
+
+fn publish_irq(pending: &AtomicU64) {
+    pending.fetch_or(1, Ordering::Release);
     arch::send_reschedule(0);
     arch::send_reschedule(1);
     arch::send_event();
@@ -2156,11 +2174,7 @@ fn finish_application(state: &mut State, task: usize, status: i64) {
     state.async_replies[task] = ReplySlot::Idle;
     match state.threads[task] {
         ThreadState::Sending { endpoint, .. } => {
-            if let Some(index) = endpoint.checked_sub(1)
-                && state.endpoints[index].pending == Some(task)
-            {
-                state.endpoints[index].pending = None;
-            }
+            state.endpoints[endpoint - 1].remove(task as u8);
         }
         ThreadState::WaitingReply { server, .. } => {
             if state.reply_to[server] == Some(task) {
@@ -2203,8 +2217,10 @@ fn finish_service(state: &mut State, task: usize, status: i64) {
         }
     }
     for (index, endpoint) in state.endpoints.iter_mut().enumerate() {
-        if ENDPOINT_OWNERS[index] == task || endpoint.pending == Some(task) {
-            endpoint.pending = None;
+        if ENDPOINT_OWNERS[index] == task {
+            *endpoint = Endpoint::new();
+        } else {
+            endpoint.remove(task as u8);
         }
     }
     state.reply_to[task] = None;
@@ -2586,9 +2602,6 @@ fn call(frame: &mut ExceptionFrame) -> u64 {
         } if waiting_endpoint == endpoint => Some(buffer),
         _ => None,
     };
-    if waiting_buffer.is_none() && state.endpoints[endpoint_index].pending.is_some() {
-        return fail(frame, Status::Busy);
-    }
     let wake_server = matches!(
         state.threads[server],
         ThreadState::Sleeping {
@@ -2613,6 +2626,8 @@ fn call(frame: &mut ExceptionFrame) -> u64 {
             return fail(frame, Status::Fault);
         }
         transfer.commit();
+    } else if let Err(status) = state.endpoints[endpoint_index].send(caller as u8) {
+        return fail(frame, status);
     }
 
     state.requests[caller] = request;
@@ -2632,7 +2647,6 @@ fn call(frame: &mut ExceptionFrame) -> u64 {
             reply_buffer: reply_pointer,
             deadline,
         };
-        state.endpoints[endpoint_index].pending = Some(caller);
         if wake_server {
             // The server still chooses the endpoint and accepts the message.
             state.contexts[server].registers[0] = Status::Ok as i64 as u64;
@@ -2676,7 +2690,7 @@ fn try_call(frame: &mut ExceptionFrame) -> u64 {
     else {
         return fail(frame, Status::Busy);
     };
-    if waiting != endpoint || state.endpoints[endpoint - 1].pending.is_some() {
+    if waiting != endpoint || !state.endpoints[endpoint - 1].is_empty() {
         return fail(frame, Status::Busy);
     }
     if !write_message(server, buffer, &request) {
@@ -2845,33 +2859,34 @@ fn receive_after_reply(
         return fail(frame, Status::Fault);
     }
 
-    let pending = state.endpoints[endpoint_index].pending.and_then(|caller| {
-        let ThreadState::Sending {
+    // Do not dequeue a valid caller until both message copies succeed.
+    // A cancelled or undeliverable head must not strand the rest of the FIFO.
+    let pending = loop {
+        let Some(caller) = state.endpoints[endpoint_index].front().map(usize::from) else {
+            break None;
+        };
+        if let ThreadState::Sending {
             reply_buffer,
             deadline,
             endpoint: queued,
         } = state.threads[caller]
-        else {
-            state.endpoints[endpoint_index].pending = None;
-            return None;
-        };
-        if queued != endpoint {
-            state.endpoints[endpoint_index].pending = None;
-            return None;
-        }
-        match stage_cap_transfer(caller, server, state.requests[caller]) {
-            Ok(transfer) => Some((caller, reply_buffer, deadline, transfer)),
-            Err(status) => {
-                // Match direct delivery: the sender owns the transfer error.
-                // The receiver still owes its previous reply and can wait for
-                // the next valid message on this endpoint.
-                state.endpoints[endpoint_index].pending = None;
-                state.threads[caller] = ThreadState::Runnable;
-                state.contexts[caller].registers[0] = status as i64 as u64;
-                None
+            && queued == endpoint
+        {
+            let transfer = if deadline_elapsed(deadline) {
+                Err(Status::TimedOut)
+            } else {
+                stage_cap_transfer(caller, server, state.requests[caller])
+            };
+            match transfer {
+                Ok(transfer) => break Some((caller, reply_buffer, deadline, transfer)),
+                Err(status) => {
+                    state.threads[caller] = ThreadState::Runnable;
+                    state.contexts[caller].registers[0] = status as i64 as u64;
+                }
             }
         }
-    });
+        state.endpoints[endpoint_index].receive();
+    };
     if let Some((caller, reply_buffer, deadline, request_transfer)) = pending {
         if let Some((reply_buffer, transfer)) = reply_transfer {
             if !write_message(transfer.receiver, reply_buffer, &transfer.message) {
@@ -2895,7 +2910,7 @@ fn receive_after_reply(
             state.threads[previous] = ThreadState::Runnable;
             state.contexts[previous].registers[0] = Status::Ok as i64 as u64;
         }
-        state.endpoints[endpoint_index].pending = None;
+        state.endpoints[endpoint_index].receive();
         state.threads[caller] = ThreadState::WaitingReply {
             server,
             reply_buffer,
@@ -3058,6 +3073,16 @@ fn install_boot_capabilities() -> Result<(), Status> {
     for task in [0, MFS_TASK, SHELL_TASK, WINDOWD_TASK, TERMINAL_TASK, FILES_TASK, MONITOR_TASK, SSHD_TASK, NETD_TASK, DB_TASK] {
         let rights = if task == 0 { Rights(Rights::READ.0 | Rights::WRITE.0 | Rights::MAP.0) } else { Rights(Rights::READ.0 | Rights::MAP.0) };
         tables[task].insert_root_at(microsystem_abi::boot_cap::IDENTITY_SNAPSHOT, IDENTITY_SNAPSHOT_OBJECT, ObjectType::Frame, rights, IDENTITY_SNAPSHOT_NODE)?;
+    }
+    #[cfg(target_arch = "aarch64")]
+    if arch::interrupt::console_irq_bound() {
+        tables[SHELL_TASK].insert_root_at(
+            microsystem_abi::boot_cap::CONSOLE_RX_NOTIFICATION,
+            CONSOLE_RX_OBJECT,
+            ObjectType::Notification,
+            Rights::READ,
+            CONSOLE_RX_NODE,
+        )?;
     }
     tables[BLOCK_TASK].insert_root_at(
         microsystem_abi::boot_cap::BLOCK_IRQ_NOTIFICATION,
@@ -3713,13 +3738,7 @@ fn revoke_global(task: usize, handle: CapHandle) -> Result<usize, Status> {
                     && capability.rights.contains(Rights::MAP)
             });
             if !retains_mapping_authority {
-                if let Some(region) = frame_region(object) {
-                    for frame in &region.frames[..region.pages as usize] {
-                        clear_task_runtime_frame_mappings(task, *frame);
-                    }
-                } else {
-                    clear_task_runtime_frame_mappings(task, object);
-                }
+                clear_frame_mappings(task..task + 1, object);
             }
         }
     }
@@ -3771,19 +3790,14 @@ fn reclaim_task_capabilities(task: usize) -> ResourceCleanup {
             let pool = region
                 .map(|region| region.pool)
                 .or_else(|| runtime_frame_pool_owner(object));
+            cleanup.mappings = cleanup
+                .mappings
+                .saturating_add(clear_frame_mappings(0..TASK_COUNT, object));
             if let Some(region) = region {
                 let pages = region.pages;
-                for frame in &region.frames[..region.pages as usize] {
-                    cleanup.mappings = cleanup
-                        .mappings
-                        .saturating_add(clear_runtime_frame_mappings(*frame));
-                }
                 release_frame_region(object);
                 cleanup.frames = cleanup.frames.saturating_add(pages as u32);
             } else {
-                cleanup.mappings = cleanup
-                    .mappings
-                    .saturating_add(clear_runtime_frame_mappings(object));
                 release_runtime_frame(object);
                 cleanup.frames = cleanup.frames.saturating_add(1);
             }
@@ -4134,7 +4148,7 @@ fn reset_notifications() {
 }
 
 fn register_notification(object: u32) -> Result<(), Status> {
-    if object == 0 || object == DEVICE_NOTIFICATION_OBJECT {
+    if matches!(object, 0 | DEVICE_NOTIFICATION_OBJECT | CONSOLE_RX_OBJECT) {
         return Err(Status::Invalid);
     }
     if notification_slot(object).is_some() {
@@ -4181,6 +4195,8 @@ fn signal_notification(object: u32, bits: u64) -> Option<bool> {
 fn take_notification_bits(object: u32, mask: u64) -> Option<u64> {
     let pending = if object == DEVICE_NOTIFICATION_OBJECT {
         &DEVICE_NOTIFICATION
+    } else if object == CONSOLE_RX_OBJECT {
+        &CONSOLE_RX
     } else {
         &NOTIFICATION_BITS[notification_slot(object)?]
     };
@@ -4465,36 +4481,37 @@ fn task_runtime_mapping_count(task: usize) -> u32 {
         .count() as u32
 }
 
-fn clear_runtime_frame_mappings(object: u32) -> u32 {
-    (0..TASK_COUNT)
-        .map(|task| clear_task_runtime_frame_mappings(task, object))
-        .sum()
-}
-
-fn clear_task_runtime_frame_mappings(task: usize, object: u32) -> u32 {
-    let Some(physical) = runtime_frame_physical(object) else {
-        return 0;
+// The scheduler lock keeps the region and its backing pages stable. Scan
+// once per contiguous run, including aliases in every mapping window.
+fn clear_frame_mappings(tasks: core::ops::Range<usize>, object: u32) -> u32 {
+    let frames = match frame_region(object) {
+        Some(region) => &region.frames[..region.pages as usize],
+        None => core::slice::from_ref(&object),
     };
     let mut cleared = 0u32;
-    let Some(memory) = task_memory_mut(task) else {
-        return 0;
-    };
-    for descriptor in memory
-        .level3
-        .iter_mut()
-        .chain(memory.level3_high.iter_mut())
-        .chain(memory.large_heap_level3.iter_mut().flatten())
-    {
-        if arch::page_table_present(*descriptor)
-            && arch::page_table_physical(*descriptor) == physical
-        {
-            *descriptor = 0;
-            cleared = cleared.saturating_add(1);
+    for run in frame_runs(frames.iter().copied().filter_map(runtime_frame_physical)) {
+        for task in tasks.clone() {
+            let Some(memory) = task_memory_mut(task) else {
+                continue;
+            };
+            let before = cleared;
+            for descriptor in memory
+                .level3
+                .iter_mut()
+                .chain(memory.level3_high.iter_mut())
+                .chain(memory.large_heap_level3.iter_mut().flatten())
+            {
+                if arch::page_table_present(*descriptor)
+                    && run.contains(&arch::page_table_physical(*descriptor))
+                {
+                    *descriptor = 0;
+                    cleared += 1;
+                }
+            }
+            if cleared != before {
+                arch::invalidate_user_asid(ASID_BASE + task as u16);
+            }
         }
-    }
-    if cleared != 0 {
-        // Revoke commits cap deletion and mapping removal under the scheduler lock.
-        arch::invalidate_user_asid(ASID_BASE + task as u16);
     }
     cleared
 }
@@ -4568,11 +4585,7 @@ fn expire_deadlines() {
         }
         match state.threads[task] {
             ThreadState::Sending { endpoint, .. } => {
-                if let Some(index) = endpoint.checked_sub(1) {
-                    if state.endpoints[index].pending == Some(task) {
-                        state.endpoints[index].pending = None;
-                    }
-                }
+                state.endpoints[endpoint - 1].remove(task as u8);
             }
             ThreadState::WaitingReply { server, .. } => {
                 if state.reply_to[server] == Some(task) {

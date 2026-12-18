@@ -75,10 +75,10 @@ impl NetworkStack {
             let outbound = (0..TCP_PER_INTERFACE).map(|_| add_tcp(2048)).collect();
             let ssh: Vec<_> = (0..SSH_PER_INTERFACE).map(|_| add_tcp(16384)).collect();
             for handle in &ssh {
-                sockets
-                    .get_mut::<tcp::Socket>(handle.handle)
-                    .listen(22)
-                    .map_err(|_| Status::Io)?;
+                let socket = sockets.get_mut::<tcp::Socket>(handle.handle);
+                // Interactive echo and the following prompt are separate short writes.
+                socket.set_nagle_enabled(false);
+                socket.listen(22).map_err(|_| Status::Io)?;
             }
             let datagrams = (0..UDP_PER_INTERFACE)
                 .map(|_| SocketRef {

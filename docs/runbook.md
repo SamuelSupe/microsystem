@@ -68,6 +68,22 @@ and system time during the idle sample, with 100% equal to one host CPU.
 It is `null` when procfs is unavailable. Archive the serial log `target/desktop-perf.log` alongside
 the JSON output. See [test method and results](desktop-performance.md).
 
+Use `MICROSYSTEM_BENCH_SSH=1 make test-perf` to include a live SSH session.
+The test uses the image's development key and forwards loopback port 2228
+inside the test container. After the regular idle sample, it measures three
+seconds at the authenticated prompt and times 16 `uptime` commands through
+the next prompt. Compare runs with the same option, disk and client key.
+Set `MICROSYSTEM_BENCH_WRITES` to 1–1024 (default 8) to change the number
+of separately synced writes. Every value is read back before the next write,
+and the last one is checked again after block recovery.
+In the `write-fsync` record, `milliseconds` measures both serial commands,
+from sending `write` through receiving `fsync: ok`. The corresponding
+`fsync_command_milliseconds` starts just before sending `fsync`. Both include
+guest scheduling and host polling at 5 ms intervals. Neither measures device
+latency in isolation. The separate `qemu_cpu_seconds_with_readbacks` covers
+the entire loop including verification, and is null without Linux procfs.
+The [system measurements](system-performance.md) include the raw samples.
+
 Run `make test-flush` to put an isolated disk copy behind a local nbdkit
 Python backend on a private Unix socket. The data and superblock flushes are
 each delayed by 6.2 seconds. Both must finish before fsync succeeds, with the
@@ -88,8 +104,11 @@ The `make test-recovery` gate uses an isolated disk copy and covers
 native install/update/corruption rejection/rollback, 16 process slots, physical
 memory exhaustion with zero partial commit, reclamation and reuse, asynchronous
 Terminal cancellation, client reconnection, database hold/resume, network restart,
-and MFS/block/devmgr dependency recovery. It also cancels a command after the
-complete GUI has restarted. `target/native-pressure-64m-runtime.log` exited 0;
+and MFS/block/devmgr dependency recovery. GUI `uptime` must complete during
+a serial `sleep`. A byte queued during that sleep must neither interrupt it
+nor disappear from the next serial command. Cancelling GUI `wait` leaves the
+child available for serial kill and wait. Cancellation must still work
+after the complete GUI has restarted. `target/native-pressure-64m-runtime.log` exited 0;
 its kernel SHA-256 is `339300f3137c32b0f300008347d5d9679a47e7b8bfa06219a4a1a3fec06db96d`.
 `target/maturity-native-host.log` records 31 passing host tests.
 

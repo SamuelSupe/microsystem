@@ -19,7 +19,7 @@ const DEFAULT_KEY: [u8; 32] = *include_bytes!("../../../build/ssh-authorized-key
 
 pub struct Registry {
     ready: bool,
-    next_poll: u64,
+    pub(super) next_poll: u64,
     ssh_start: u64,
 }
 impl Registry {

@@ -16,7 +16,10 @@ instead of the Q35 firmware console.
 
 Terminal commands use asynchronous IPC: while a command waits or sleeps,
 windowd continues processing input, window movement and redraws. Ctrl+C
-cooperatively interrupts `sleep` and `wait`. Only one Terminal command is
+interrupts `sleep` and `wait` through a notification bit for the current
+command. A sleeping command waits until its deadline or cancellation.
+Cancelling `wait` leaves the child running and its exit status available
+to a later waiter. Only one Terminal command is
 outstanding; the next prompt appears after its reply or a service failure.
 Restarted built-in clients register again and retain their desktop window ID.
 Restarting windowd also restarts its clients and terminates old script windows.

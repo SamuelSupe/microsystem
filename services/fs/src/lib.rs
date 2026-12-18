@@ -37,6 +37,18 @@ impl<D: BlockDevice> FileService<D> {
             filesystem.read_range(local, offset, maximum)
         })
     }
+    /// The slice stays borrowed only while the broker fills the caller's frame.
+    pub fn with_read_slice(
+        &self,
+        path: &str,
+        offset: usize,
+        maximum: usize,
+        consume: impl FnOnce(&[u8]) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.vfs.with(path, false, |filesystem, local| {
+            consume(filesystem.read_slice(local, offset, maximum)?)
+        })
+    }
     pub fn metadata(&self, path: &str) -> Result<Metadata, Error> {
         self.vfs
             .with(path, false, |filesystem, local| filesystem.metadata(local))
@@ -72,6 +84,11 @@ impl<D: BlockDevice> FileService<D> {
     pub fn write(&mut self, path: &str, data: &[u8]) -> Result<(), Error> {
         self.vfs
             .with(path, true, |filesystem, local| filesystem.put(local, data))
+    }
+    pub fn write_owned(&mut self, path: &str, data: Vec<u8>) -> Result<(), Error> {
+        self.vfs.with(path, true, |filesystem, local| {
+            filesystem.put_owned(local, data)
+        })
     }
     pub fn write_range(&mut self, path: &str, offset: usize, data: &[u8]) -> Result<(), Error> {
         self.vfs.with(path, true, |filesystem, local| {
@@ -269,6 +286,26 @@ mod tests {
                 .mounts()
                 .any(|mount| mount.point == "/mnt/a" && mount.readonly)
         );
+    }
+
+    #[test]
+    fn mounted_rename_counts_the_mount_point_in_the_path_limit() {
+        let (disk, mut service) = prepared();
+        service.format_image("/volumes/a.img", 3).unwrap();
+        service
+            .mount_image("/volumes/a.img", "/mnt/a", false)
+            .unwrap();
+        service.mkdir("/mnt/a/d").unwrap();
+        let path = alloc::format!("/mnt/a/d/{}", "x".repeat(246));
+        service.write(&path, b"last byte").unwrap();
+        assert_eq!(
+            service.rename("/mnt/a/d", "/mnt/a/dd"),
+            Err(Error::NameTooLong)
+        );
+        service.fsync(&path).unwrap();
+        drop(service);
+        let restored = FileService::mount(disk, 0).unwrap();
+        assert_eq!(restored.read(&path).unwrap(), b"last byte");
     }
 
     #[test]

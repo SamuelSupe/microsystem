@@ -981,6 +981,8 @@ pub mod boot_cap {
     pub const NETWORK_FILESYSTEM_FRAME: CapHandle = CapHandle::from_parts(90, 1);
     pub const IDENTITY_SNAPSHOT: CapHandle = CapHandle::from_parts(91, 1);
     pub const IDENTITY_ENDPOINT: CapHandle = CapHandle::from_parts(92, 1);
+    /// Optional read-only wakeup for the serial shell. Data stays in the console.
+    pub const CONSOLE_RX_NOTIFICATION: CapHandle = CapHandle::from_parts(93, 1);
 
     pub const fn gui_dynamic_endpoint(index: usize) -> CapHandle {
         CapHandle::from_parts(GUI_DYNAMIC_ENDPOINT_BASE + index as u16, 1)

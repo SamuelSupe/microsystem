@@ -518,10 +518,8 @@ impl<D: BlockDevice> FileSystem<D> {
 
     pub fn attributes(&self, path: &str) -> Result<Attributes, Error> {
         let path = normalize(path)?;
-        if self.view(&path).is_none() {
-            return Err(Error::NotFound);
-        }
-        self.attributes_before(&path, self.dirty.len())
+        self.lookup(&path)
+            .map(|(_, attributes)| attributes)
             .ok_or(Error::NotFound)
     }
 
@@ -535,6 +533,12 @@ impl<D: BlockDevice> FileSystem<D> {
         }
         if self.timestamp != 0 {
             attributes.changed = self.timestamp;
+        }
+        if let Some(Mutation::Attributes(previous, value)) = self.dirty.last_mut()
+            && *previous == path
+        {
+            *value = attributes;
+            return Ok(());
         }
         self.dirty.try_reserve(1).map_err(|_| Error::NoSpace)?;
         self.dirty.push(Mutation::Attributes(path, attributes));
@@ -641,20 +645,42 @@ impl<D: BlockDevice> FileSystem<D> {
     fn put_contents(&mut self, path: &str, data: Cow<'_, [u8]>) -> Result<(), Error> {
         let path = normalize(path)?;
         self.require_parent(&path)?;
-        if matches!(self.view(&path), Some(NodeView::Directory)) {
-            return Err(Error::IsDirectory);
+        let mut attributes = match self.lookup(&path) {
+            Some((NodeView::Directory, _)) => return Err(Error::IsDirectory),
+            Some((NodeView::File(_), attributes)) => attributes,
+            None => Attributes::new(false, self.timestamp),
+        };
+        if self.timestamp != 0 {
+            attributes.modified = self.timestamp;
+            attributes.changed = self.timestamp;
+        }
+        // Only the adjacent pair is replaceable. A different path in between
+        // can be an fsync boundary that must still publish the earlier bytes.
+        if let [
+            ..,
+            Mutation::Put(previous, bytes),
+            Mutation::Attributes(name, attrs),
+        ] = self.dirty.as_mut_slice()
+            && *previous == path
+            && *name == path
+        {
+            match data {
+                Cow::Borrowed(data) => {
+                    bytes
+                        .try_reserve(data.len().saturating_sub(bytes.len()))
+                        .map_err(|_| Error::NoSpace)?;
+                    bytes.clear();
+                    bytes.extend_from_slice(data);
+                }
+                Cow::Owned(data) => *bytes = data,
+            }
+            *attrs = attributes;
+            return Ok(());
         }
         let contents = match data {
             Cow::Borrowed(bytes) => copy_bytes(bytes)?,
             Cow::Owned(bytes) => bytes,
         };
-        let mut attributes = self
-            .attributes(&path)
-            .unwrap_or_else(|_| Attributes::new(false, self.timestamp));
-        if self.timestamp != 0 {
-            attributes.modified = self.timestamp;
-            attributes.changed = self.timestamp;
-        }
         self.dirty.try_reserve(2).map_err(|_| Error::NoSpace)?;
         self.dirty.push(Mutation::Put(path.clone(), contents));
         self.dirty.push(Mutation::Attributes(path, attributes));
@@ -707,6 +733,17 @@ impl<D: BlockDevice> FileSystem<D> {
                 .ok_or(Error::NoSpace)?;
             size = size.max(end);
             if !data.is_empty() {
+                // Volume flushes usually supply consecutive pages. Pack a run
+                // into one record, preserving input order for overlapping writes.
+                if let Some(Mutation::Patch(_, start, bytes)) = patches.last_mut()
+                    && *start + bytes.len() == *offset
+                    && bytes.len() + data.len()
+                        <= SEGMENT_BLOCKS as usize * BLOCK_SIZE - RECORD_HEADER_SIZE - path.len()
+                {
+                    bytes.try_reserve(data.len()).map_err(|_| Error::NoSpace)?;
+                    bytes.extend_from_slice(data);
+                    continue;
+                }
                 patches.push(Mutation::Patch(
                     copy_string(&path)?,
                     *offset,
@@ -805,6 +842,17 @@ impl<D: BlockDevice> FileSystem<D> {
     }
 
     pub fn rename(&mut self, from: &str, to: &str) -> Result<(), Error> {
+        self.rename_in_mount(from, to, 0)
+    }
+
+    /// Local paths omit the mount point. Reserve its byte length when checking
+    /// that a moved subtree will remain addressable through the VFS.
+    pub fn rename_in_mount(
+        &mut self,
+        from: &str,
+        to: &str,
+        mount_bytes: usize,
+    ) -> Result<(), Error> {
         let from = normalize(from)?;
         let to = normalize(to)?;
         let source = self.view(&from);
@@ -817,6 +865,14 @@ impl<D: BlockDevice> FileSystem<D> {
             return Err(Error::Invalid);
         }
         self.require_parent(&to)?;
+        let limit = MAX_PATH_BYTES.saturating_sub(mount_bytes);
+        if to.len() > limit {
+            return Err(Error::NameTooLong);
+        }
+        if moving_directory && to.len() > from.len() {
+            self.check_descendant_lengths(&from, limit - to.len())?;
+        }
+        self.dirty.try_reserve(1).map_err(|_| Error::NoSpace)?;
         self.dirty.push(Mutation::Rename(from, to));
         Ok(())
     }
@@ -831,10 +887,16 @@ impl<D: BlockDevice> FileSystem<D> {
             return Err(Error::NotFound);
         }
         self.require_parent(&to)?;
-        match self.view(&to) {
+        let replace = match self.view(&to) {
             Some(NodeView::Directory) => return Err(Error::IsDirectory),
-            Some(NodeView::File(_)) => self.dirty.push(Mutation::Remove(to.clone())),
-            None => {}
+            Some(NodeView::File(_)) => true,
+            None => false,
+        };
+        self.dirty
+            .try_reserve(1 + usize::from(replace))
+            .map_err(|_| Error::NoSpace)?;
+        if replace {
+            self.dirty.push(Mutation::Remove(copy_string(&to)?));
         }
         self.dirty.push(Mutation::Rename(from, to));
         Ok(())
@@ -848,6 +910,7 @@ impl<D: BlockDevice> FileSystem<D> {
         if matches!(self.view(&path), Some(NodeView::Directory)) && !self.list(&path)?.is_empty() {
             return Err(Error::Busy);
         }
+        self.dirty.try_reserve(1).map_err(|_| Error::NoSpace)?;
         self.dirty.push(Mutation::Remove(path));
         Ok(())
     }
@@ -1196,70 +1259,85 @@ impl<D: BlockDevice> FileSystem<D> {
     }
 
     fn view(&self, path: &str) -> Option<NodeView<'_>> {
-        self.view_before(path, self.dirty.len())
+        self.lookup(path).map(|(view, _)| view)
     }
 
-    fn attributes_before(&self, path: &str, end: usize) -> Option<Attributes> {
-        for (index, mutation) in self.dirty[..end].iter().enumerate().rev() {
+    fn check_descendant_lengths(&self, root: &str, available: usize) -> Result<(), Error> {
+        // Check one live name at a time. A rename must not depend on the
+        // directory listing limit or allocate a second copy of the namespace.
+        let last_move = self
+            .dirty
+            .iter()
+            .rposition(|change| matches!(change, Mutation::Rename(..) | Mutation::Remove(_)));
+        let check = |path: &str, start: usize| {
+            let mut path = Cow::Borrowed(path);
+            if let Some(end) = last_move.filter(|&end| end >= start) {
+                for change in &self.dirty[start..=end] {
+                    match change {
+                        Mutation::Remove(old) if subtree_suffix(&path, old).is_some() => {
+                            return Ok(());
+                        }
+                        Mutation::Rename(old, new) => {
+                            if let Some(suffix) = subtree_suffix(&path, old) {
+                                path = Cow::Owned(moved_path(new, suffix)?);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if subtree_suffix(&path, root).is_some_and(|suffix| suffix.len() > available) {
+                return Err(Error::NameTooLong);
+            }
+            Ok(())
+        };
+        for path in self.entries.keys() {
+            check(path, 0)?;
+        }
+        for (i, change) in self.dirty.iter().enumerate() {
+            if let Mutation::Put(path, _) | Mutation::Mkdir(path) = change {
+                check(path, i + 1)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn lookup(&self, path: &str) -> Option<(NodeView<'_>, Attributes)> {
+        // Walk the dirty prefix backwards once. A rename rewrites the search
+        // path in place rather than consuming a stack frame per rename.
+        let mut path = Cow::Borrowed(path);
+        let mut attributes = None;
+        for mutation in self.dirty.iter().rev() {
             match mutation {
-                Mutation::Attributes(candidate, attributes) if candidate == path => {
-                    return Some(*attributes);
+                Mutation::Attributes(candidate, value) if *candidate == path => {
+                    attributes.get_or_insert(*value);
                 }
-                Mutation::Mkdir(candidate) if candidate == path => {
-                    return Some(Attributes::new(true, 0));
+                // Put and Mkdir always queue their attributes in the same pair.
+                Mutation::Put(candidate, data) if *candidate == path => {
+                    return Some((NodeView::File(data), attributes?));
                 }
-                Mutation::Put(candidate, _) if candidate == path => {
-                    return Some(
-                        self.attributes_before(path, index)
-                            .unwrap_or_else(|| Attributes::new(false, 0)),
-                    );
+                Mutation::Mkdir(candidate) if *candidate == path => {
+                    return Some((NodeView::Directory, attributes?));
                 }
-                Mutation::Remove(candidate) if subtree_suffix(path, candidate).is_some() => {
+                Mutation::Remove(candidate) if subtree_suffix(&path, candidate).is_some() => {
                     return None;
                 }
                 Mutation::Rename(from, to) => {
-                    if let Some(suffix) = subtree_suffix(path, to) {
-                        return self.attributes_before(&(from.clone() + suffix), index);
-                    }
-                    if subtree_suffix(path, from).is_some() {
+                    if subtree_suffix(&path, to).is_some() {
+                        path.to_mut().replace_range(..to.len(), from);
+                    } else if subtree_suffix(&path, from).is_some() {
                         return None;
                     }
                 }
                 _ => {}
             }
         }
-        self.entries.get(path).map(Node::attributes)
-    }
-
-    fn view_before<'a>(&'a self, path: &str, end: usize) -> Option<NodeView<'a>> {
-        for (index, mutation) in self.dirty[..end].iter().enumerate().rev() {
-            match mutation {
-                Mutation::Put(candidate, data) if candidate == path => {
-                    return Some(NodeView::File(data));
-                }
-                Mutation::Mkdir(candidate) if candidate == path => {
-                    return Some(NodeView::Directory);
-                }
-                Mutation::Remove(candidate) if subtree_suffix(path, candidate).is_some() => {
-                    return None;
-                }
-                Mutation::Rename(from, to) => {
-                    if let Some(suffix) = subtree_suffix(path, to) {
-                        let mut source = from.clone();
-                        source.push_str(suffix);
-                        return self.view_before(&source, index);
-                    }
-                    if subtree_suffix(path, from).is_some() {
-                        return None;
-                    }
-                }
-                _ => {}
-            }
-        }
-        self.entries.get(path).map(|node| match node {
+        let node = self.entries.get(path.as_ref())?;
+        let view = match node {
             Node::File(data, _) => NodeView::File(data),
             Node::Directory(_) => NodeView::Directory,
-        })
+        };
+        Some((view, attributes.unwrap_or_else(|| node.attributes())))
     }
 
     fn materialized_paths(&self) -> Result<Vec<String>, Error> {
@@ -1293,12 +1371,7 @@ impl<D: BlockDevice> FileSystem<D> {
                         let Some(suffix) = subtree_suffix(candidate, from) else {
                             continue;
                         };
-                        let mut destination = copy_string(to)?;
-                        destination
-                            .try_reserve_exact(suffix.len())
-                            .map_err(|_| Error::NoSpace)?;
-                        destination.push_str(suffix);
-                        *candidate = destination;
+                        *candidate = moved_path(to, suffix)?;
                     }
                     paths.sort_unstable();
                     paths.dedup();
@@ -2173,6 +2246,15 @@ fn mutation_touches(mutation: &Mutation, path: &str) -> bool {
 fn subtree_suffix<'a>(path: &'a str, root: &str) -> Option<&'a str> {
     path.strip_prefix(root)
         .filter(|suffix| suffix.is_empty() || suffix.starts_with('/'))
+}
+
+fn moved_path(root: &str, suffix: &str) -> Result<String, Error> {
+    let mut path = String::new();
+    path.try_reserve_exact(root.len() + suffix.len())
+        .map_err(|_| Error::NoSpace)?;
+    path.push_str(root);
+    path.push_str(suffix);
+    Ok(path)
 }
 
 fn copy_bytes(bytes: &[u8]) -> Result<Vec<u8>, Error> {

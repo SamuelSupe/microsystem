@@ -17,6 +17,8 @@ pub struct PlatformInfo {
     pub reserved_region_count: usize,
     pub memory_map_overflow: bool,
     pub uart_base: usize,
+    #[cfg(target_arch = "aarch64")]
+    pub uart_irq: Option<u32>,
     pub rtc_base: usize,
     pub clint_base: usize,
     pub plic_base: usize,
@@ -52,6 +54,18 @@ pub fn discover(physical: usize) -> PlatformInfo {
     let Ok(tree) = fdt::Fdt::new(blob) else {
         return invalid(bytes);
     };
+    // QEMU can leave FDT_NOPs after replacing a memory node in an external
+    // tree. fdt 0.1.5's path lookup stops at that gap, but children skips it.
+    let Some(root) = tree.find_node("/") else {
+        return invalid(bytes);
+    };
+    let Some(cpus) = root.children().find(|node| node.name == "cpus") else {
+        return invalid(bytes);
+    };
+    let cpu_count = cpus
+        .children()
+        .filter(|node| node.name == "cpu" || node.name.starts_with("cpu@"))
+        .count();
     let mut ram_regions = [EMPTY_RANGE; microsystem_kernel::memory::MAX_MEMORY_REGIONS];
     let mut ram_region_count = 0;
     let mut memory_map_overflow = false;
@@ -87,7 +101,10 @@ pub fn discover(physical: usize) -> PlatformInfo {
             break;
         }
     }
-    if let Some(reserved_node) = tree.find_node("/reserved-memory") {
+    if let Some(reserved_node) = root
+        .children()
+        .find(|node| node.name == "reserved-memory" || node.name.starts_with("reserved-memory@"))
+    {
         'nodes: for child in reserved_node.children() {
             if let Some(regions) = child.reg() {
                 for region in regions {
@@ -145,10 +162,26 @@ pub fn discover(physical: usize) -> PlatformInfo {
     let (pcie_mmio_base, pcie_mmio_bytes) = pcie_mmio_region(&tree);
     let (iommu_rid_base, iommu_sid_base, iommu_map_length, iommu_map_mask) = pcie_iommu_map(&tree);
     let pcie_intx = pcie_interrupt_map(&tree);
+    #[cfg(target_arch = "aarch64")]
+    let uart_irq = tree.find_compatible(&["arm,pl011"]).and_then(|node| {
+        let reg = node.reg()?.next()?;
+        let spec = node.property("interrupts")?.value;
+        // Only a dedicated, level-high GIC SPI for the selected console.
+        if reg.starting_address as usize != uart_base
+            || uart_base == 0
+            || spec.len() != 12
+            || be_u32(spec, 0) != 0
+            || be_u32(spec, 8) != 4
+        {
+            return None;
+        }
+        let irq = be_u32(spec, 4).checked_add(32)?;
+        (irq < 1020 && !pcie_intx.contains(&irq)).then_some(irq)
+    });
     PlatformInfo {
         valid: true,
         bytes,
-        cpus: tree.cpus().count(),
+        cpus: cpu_count,
         ram_base: memory.map(|region| region.base as usize).unwrap_or(0),
         ram_bytes: memory.map(|region| region.bytes as usize).unwrap_or(0),
         ram_regions,
@@ -157,6 +190,8 @@ pub fn discover(physical: usize) -> PlatformInfo {
         reserved_region_count,
         memory_map_overflow,
         uart_base,
+        #[cfg(target_arch = "aarch64")]
+        uart_irq,
         rtc_base,
         clint_base,
         plic_base,
@@ -196,6 +231,8 @@ pub(crate) fn invalid(bytes: usize) -> PlatformInfo {
         reserved_region_count: 0,
         memory_map_overflow: true,
         uart_base: 0,
+        #[cfg(target_arch = "aarch64")]
+        uart_irq: None,
         rtc_base: 0,
         clint_base: 0,
         plic_base: 0,

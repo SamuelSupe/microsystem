@@ -47,13 +47,14 @@ pub struct Envelope {
     pub message: Message,
 }
 
-pub struct EndpointQueue<const N: usize> {
-    entries: [Option<Envelope>; N],
+#[derive(Clone, Copy)]
+pub struct EndpointQueue<const N: usize, T: Copy = Envelope> {
+    entries: [Option<T>; N],
     head: usize,
     len: usize,
 }
 
-impl<const N: usize> EndpointQueue<N> {
+impl<const N: usize, T: Copy> EndpointQueue<N, T> {
     pub const fn new() -> Self {
         Self {
             entries: [None; N],
@@ -62,17 +63,21 @@ impl<const N: usize> EndpointQueue<N> {
         }
     }
 
-    pub fn send(&mut self, envelope: Envelope) -> Result<(), Status> {
+    pub fn send(&mut self, entry: T) -> Result<(), Status> {
         if self.len == N || N == 0 {
             return Err(Status::Busy);
         }
         let index = (self.head + self.len) % N;
-        self.entries[index] = Some(envelope);
+        self.entries[index] = Some(entry);
         self.len += 1;
         Ok(())
     }
 
-    pub fn receive(&mut self) -> Option<Envelope> {
+    pub fn front(&self) -> Option<T> {
+        self.entries.get(self.head).copied().flatten()
+    }
+
+    pub fn receive(&mut self) -> Option<T> {
         if self.len == 0 || N == 0 {
             return None;
         }
@@ -80,6 +85,22 @@ impl<const N: usize> EndpointQueue<N> {
         self.head = (self.head + 1) % N;
         self.len -= 1;
         envelope
+    }
+
+    /// Cancel a blocked sender without reordering the other requests.
+    pub fn remove(&mut self, entry: T)
+    where
+        T: Eq,
+    {
+        let Some(offset) = (0..self.len).find(|i| self.entries[(self.head + i) % N] == Some(entry))
+        else {
+            return;
+        };
+        self.len -= 1;
+        for i in offset..self.len {
+            self.entries[(self.head + i) % N] = self.entries[(self.head + i + 1) % N];
+        }
+        self.entries[(self.head + self.len) % N] = None;
     }
 
     pub const fn len(&self) -> usize {
@@ -90,7 +111,7 @@ impl<const N: usize> EndpointQueue<N> {
     }
 }
 
-impl<const N: usize> Default for EndpointQueue<N> {
+impl<const N: usize, T: Copy> Default for EndpointQueue<N, T> {
     fn default() -> Self {
         Self::new()
     }

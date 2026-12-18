@@ -170,6 +170,8 @@ GUI Terminal 与串口 shell 共享文件系统 parser、别名、引号参数�
 容量为 16；堆与匿名区域按需分配，分配器支持超出初始堆的分配及回收。
 `make test-perf` 在独立磁盘副本上测量桌面启动、空闲 IPC、八次写入与同步，
 并在存储服务重启后核对数据。测试条件和结果见[性能与稳定性验证](docs/desktop-performance.md)。
+运行 `MICROSYSTEM_BENCH_SSH=1 make test-perf` 可同时测量已登录 SSH 会话的空闲开销和命令响应时间，
+详见[系统对照报告](docs/system-performance.md)。
 
 `make test-recovery` 使用独立磁盘副本验证服务恢复与命令中断。
 `make test-flush` 延迟两次刷盘，再挂起下一次刷盘，检查提交时机、故障恢复、内容读回和离线一致性。

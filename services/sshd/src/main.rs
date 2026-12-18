@@ -863,7 +863,8 @@ fn wait_script_status(pid: u64) -> Option<i64> {
         match reply.words[5] as i64 {
             value if value == Status::Ok as i64 => return Some(reply.words[0] as i64),
             value if value == Status::Busy as i64 => {
-                let _ = microsystem_user_rt::yield_now();
+                let now = microsystem_user_rt::clock_now().ok()?;
+                microsystem_user_rt::sleep_until(now.saturating_add(2_000_000)).ok()?;
             }
             _ => return None,
         }
@@ -1298,7 +1299,7 @@ impl NetdStream {
                 }
                 _ => {
                     let now = microsystem_user_rt::clock_now().unwrap_or(0);
-                    let _ = microsystem_user_rt::sleep_until(now.saturating_add(5_000_000));
+                    let _ = microsystem_user_rt::sleep_until(now.saturating_add(20_000_000));
                 }
             }
         }
@@ -1319,7 +1320,10 @@ impl NetdStream {
                     if reply.words[5] as i64 == Status::Busy as i64
                         && microsystem_user_rt::clock_now().unwrap_or(deadline) < deadline =>
                 {
-                    let _ = microsystem_user_rt::yield_now();
+                    let now = microsystem_user_rt::clock_now().unwrap_or(deadline);
+                    let _ = microsystem_user_rt::sleep_until(
+                        now.saturating_add(1_000_000).min(deadline),
+                    );
                 }
                 _ if graceful => return self.close(false),
                 _ => return,
@@ -1347,6 +1351,23 @@ impl NetdStream {
 #[derive(Debug)]
 struct StreamError;
 
+// netd also serves other clients, so it replies Busy instead of holding the
+// sole reply slot. Short bursts include a window update for each keystroke.
+// Limit immediate retries, then sleep for 1, 2, 4 and finally 8 ms.
+fn wait_for_network(retries: &mut u8) -> Result<(), StreamError> {
+    const QUICK_RETRIES: u8 = 8;
+    let attempt = *retries;
+    *retries = attempt.saturating_add(1);
+    if attempt < QUICK_RETRIES {
+        return microsystem_user_rt::yield_now().map_err(|_| StreamError);
+    }
+    let now = microsystem_user_rt::clock_now().map_err(|_| StreamError)?;
+    let delay = 1_000_000 << (attempt - QUICK_RETRIES).min(3);
+    let deadline = SSH_IO_DEADLINE.load(Ordering::Acquire);
+    let wake = now.saturating_add(delay).min(deadline);
+    microsystem_user_rt::sleep_until(wake).map_err(|_| StreamError)
+}
+
 impl core::fmt::Display for StreamError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         f.write_str("SSH transport I/O failed")
@@ -1365,6 +1386,7 @@ impl ErrorType for NetdStream {
 }
 impl Read for NetdStream {
     async fn read(&mut self, output: &mut [u8]) -> Result<usize, Self::Error> {
+        let mut retries = 0;
         loop {
             if !session_valid() {
                 return Err(StreamError);
@@ -1405,7 +1427,7 @@ impl Read for NetdStream {
                 Ok(()) if reply.words[5] as i64 == Status::Busy as i64 => {}
                 _ => return Err(StreamError),
             }
-            let _ = microsystem_user_rt::yield_now();
+            wait_for_network(&mut retries)?;
         }
     }
 }
@@ -1415,6 +1437,7 @@ impl Write for NetdStream {
             let _ = microsystem_user_rt::debug_write(b"[ssh] transport first-write=true\n");
         }
         let bytes = input.len().min(4096);
+        let mut retries = 0;
         unsafe {
             core::ptr::copy_nonoverlapping(input.as_ptr(), NETWORK_SHARED_VA as *mut u8, bytes);
             microsystem_user_rt::fence();
@@ -1434,7 +1457,7 @@ impl Write for NetdStream {
                 Ok(()) if reply.words[5] as i64 == Status::Busy as i64 => {}
                 _ => return Err(StreamError),
             }
-            let _ = microsystem_user_rt::yield_now();
+            wait_for_network(&mut retries)?;
         }
     }
     async fn flush(&mut self) -> Result<(), Self::Error> {
