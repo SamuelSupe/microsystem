@@ -12,6 +12,7 @@ use microsystem_abi::{
     CapHandle, FilesystemStatsV1, Message, Rights, Status, boot_cap, filesystem, protocol, script,
 };
 use microsystem_block::Operation;
+use microsystem_fs::mobile::apps::Registry;
 use microsystem_fs::{FileService, Operation as FsOperation};
 
 const SHARED_DATA: usize = 0x005c_0000;
@@ -122,6 +123,7 @@ struct ScriptSession {
     region: CapHandle,
     open_files: OpenFiles,
     uid: u32,
+    managed_slot: u64,
 }
 
 impl ScriptSession {
@@ -131,6 +133,7 @@ impl ScriptSession {
             region: CapHandle::INVALID,
             open_files: OpenFiles::new(),
             uid: microsystem_identity::GUEST_UID,
+            managed_slot: 0,
         }
     }
 }
@@ -164,7 +167,7 @@ impl ScriptSessions {
         }
     }
 
-    fn register(&mut self, token: u64, region: CapHandle, uid: u32) -> Status {
+    fn register(&mut self, token: u64, region: CapHandle, uid: u32, managed_slot: u64) -> Status {
         if token == 0 || region == CapHandle::INVALID || self.index(token).is_some() {
             let _ = microsystem_user_rt::cap_delete(region);
             return Status::Invalid;
@@ -177,7 +180,11 @@ impl ScriptSessions {
             let _ = microsystem_user_rt::cap_delete(region);
             return Status::BadCapability;
         }
-        let valid = validate_script_session();
+        let valid = validate_script_session()
+            && (managed_slot == 0
+                || (microsystem_abi::gui::MOBILE
+                    && script_policy_text().1 == "gui.window\n"
+                    && script_entry_path().is_some()));
         let _ = microsystem_user_rt::frame_unmap(region, SCRIPT_SESSION_VA);
         if !valid {
             let _ = microsystem_user_rt::cap_delete(region);
@@ -188,6 +195,7 @@ impl ScriptSessions {
             region,
             open_files: OpenFiles::new(),
             uid,
+            managed_slot,
         };
         Status::Ok
     }
@@ -375,6 +383,8 @@ pub extern "C" fn _start() -> ! {
     let mut fs_request = Message::new(protocol::FILESYSTEM, 0);
     let mut open_files = OpenFiles::new();
     let mut script_sessions = ScriptSessions::new();
+    let mut documents = microsystem_fs::mobile::Documents::default();
+    let mut apps = Registry::default();
     let _ = microsystem_user_rt::debug_write(b"[ipc] resident mfs endpoint=3 ready\n");
     let _ =
         microsystem_user_rt::debug_write(b"[user] mfs1 background-writeback=1s online-gc=true\n");
@@ -388,6 +398,8 @@ pub extern "C" fn _start() -> ! {
             &mut filesystem,
             &mut open_files,
             &mut script_sessions,
+            &mut documents,
+            &mut apps,
             &fs_request,
             &mut reply,
         ) as i64 as u64;
@@ -414,6 +426,8 @@ fn handle_fs(
     filesystem: &mut FileService<IpcDisk>,
     open_files: &mut OpenFiles,
     script_sessions: &mut ScriptSessions,
+    documents: &mut microsystem_fs::mobile::Documents,
+    apps: &mut Registry,
     request: &Message,
     reply: &mut Message,
 ) -> Status {
@@ -422,24 +436,85 @@ fn handle_fs(
         Ok(peer) => peer as u32,
         Err(status) => return status,
     };
+    if microsystem_abi::gui::MOBILE && peer == 7 {
+        if matches!(
+            request.opcode,
+            filesystem::mobile::LIST..=filesystem::mobile::SUSPEND_SYNC
+            | filesystem::mobile::APP_INFO..=filesystem::mobile::APP_INSPECT
+        ) {
+            let snapshot = match unsafe {
+                microsystem_identity::read_shared(microsystem_abi::identity::SNAPSHOT_VA)
+            } {
+                Ok(snapshot) => snapshot,
+                Err(status) => return status,
+            };
+            // Terminal is absent in this profile. Font and dictionary requests
+            // have a separate page so rendering cannot overwrite an upload.
+            microsystem_user_rt::fence();
+            let page = unsafe { &mut *(TERMINAL_FILESYSTEM_DATA as *mut [u8; BLOCK_SIZE]) };
+            let invalidate = |path: &str| {
+                open_files.invalidate_path(path);
+                script_sessions.invalidate_path(path);
+            };
+            let result = if request.opcode >= filesystem::mobile::APP_INFO {
+                microsystem_user_rt::clock_now().and_then(|now| {
+                    apps.request(filesystem, &snapshot, request, page, reply, now, invalidate)
+                })
+            } else {
+                if request.opcode == filesystem::mobile::PREFERENCES
+                    && request.words[5] == filesystem::mobile::NEW_SHELL
+                    && snapshot
+                        .mobile_user()
+                        .is_ok_and(|u| request.words[4] == u64::from(u.epoch))
+                {
+                    apps.new_shell();
+                }
+                documents.request(filesystem, &snapshot, request, page, reply, invalidate)
+            };
+            microsystem_user_rt::fence();
+            return result.err().unwrap_or(Status::Ok);
+        }
+        if request.opcode != FsOperation::ReadRange as u16
+            || request.caps[0] != boot_cap::WINDOWD_FILESYSTEM_FRAME
+        {
+            return Status::AccessDenied;
+        }
+    }
     if request.opcode == filesystem::SCRIPT_REGISTER {
         if peer != 1 {
             return Status::AccessDenied;
         }
-        return script_sessions.register(
-            request.words[3],
-            request.caps[0],
-            request.words[0] as u32,
-        );
+        let [uid, slot, _, token, _, _] = request.words;
+        let status = script_sessions.register(token, request.caps[0], uid as u32, slot);
+        if status != Status::Ok || slot == 0 {
+            return status;
+        }
+        let result =
+            unsafe { microsystem_identity::read_shared(microsystem_abi::identity::SNAPSHOT_VA) }
+                .and_then(|snapshot| apps.register(filesystem, &snapshot, slot, uid, token));
+        if let Err(status) = result {
+            script_sessions.unregister(token);
+            return status;
+        }
+        return Status::Ok;
     }
     if request.opcode == filesystem::SCRIPT_UNREGISTER {
         if peer != 1 {
             return Status::AccessDenied;
         }
+        apps.unregister(request.words[3]);
         return script_sessions.unregister(request.words[3]);
     }
     if request.words[4] == filesystem::SCRIPT_REQUEST_MAGIC {
-        return handle_script_fs(filesystem, open_files, script_sessions, request, reply);
+        return handle_script_fs(
+            filesystem,
+            open_files,
+            script_sessions,
+            apps,
+            peer,
+            request,
+            reply,
+        );
     }
     if request.opcode == FsOperation::Stat as u16 && request.caps[0] == CapHandle::INVALID {
         reply.words[0] = 0x4d46_5331;
@@ -472,6 +547,15 @@ fn handle_fs(
         return Status::Invalid;
     };
     let data = shared[path_length..path_length + data_length].to_vec();
+    if microsystem_abi::gui::MOBILE
+        && peer == 7
+        && !matches!(
+            path.as_str(),
+            "/.system/fonts/unifont-17.0.05.ufb" | "/.system/input/pinyin.tsv"
+        )
+    {
+        return Status::AccessDenied;
+    }
     let actor = if matches!(peer, 1 | 5 | 12 | 13) && request.words[3] == 0 {
         microsystem_identity::Actor::SYSTEM
     } else if peer == 11 && request.words[3] == 0 {
@@ -724,6 +808,8 @@ fn handle_script_fs(
     filesystem_service: &mut FileService<IpcDisk>,
     open_files: &mut OpenFiles,
     sessions: &mut ScriptSessions,
+    apps: &mut Registry,
+    peer: u32,
     request: &Message,
     reply: &mut Message,
 ) -> Status {
@@ -732,17 +818,15 @@ fn handle_script_fs(
         return Status::AccessDenied;
     };
     let uid = sessions.entries[index].uid;
-    let actor =
-        match unsafe { microsystem_identity::read_shared(microsystem_abi::identity::SNAPSHOT_VA) }
-            .and_then(|s| {
-                s.uid(uid)
-                    .filter(|u| u.enabled())
-                    .map(|u| u.actor())
-                    .ok_or(Status::AccessDenied)
-            }) {
-            Ok(actor) => actor,
-            Err(status) => return status,
-        };
+    let snapshot = match unsafe {
+        microsystem_identity::read_shared(microsystem_abi::identity::SNAPSHOT_VA)
+    } {
+        Ok(snapshot) => snapshot,
+        Err(status) => return status,
+    };
+    let Some(actor) = snapshot.uid(uid).filter(|u| u.enabled()).map(|u| u.actor()) else {
+        return Status::AccessDenied;
+    };
     let path_length = request.words[0] as usize;
     let data_length = request.words[1] as usize;
     if path_length > 1024
@@ -774,6 +858,24 @@ fn handle_script_fs(
         let Ok(raw_path) = core::str::from_utf8(&payload[..path_length]) else {
             return Status::Invalid;
         };
+        // An installed script can only load its verified entry. Documents
+        // and private data use the separate, windowd-mediated grant API.
+        let slot = sessions.entries[index].managed_slot;
+        if slot != 0 {
+            if request.opcode != FsOperation::ReadRange as u16
+                || data_length != 0
+                || request.words[2] != 0
+                || script_entry_path() != Some(raw_path)
+            {
+                return Status::AccessDenied;
+            }
+            return match apps.entry(&snapshot, slot, token, peer.into(), raw_path) {
+                Ok(bytes) => write_script_payload(bytes, reply)
+                    .map(|()| Status::Ok)
+                    .unwrap_or_else(map_fs_error),
+                Err(status) => status,
+            };
+        }
         let path = match normalize_script_path(raw_path) {
             Ok(path) => path,
             Err(status) => return status,

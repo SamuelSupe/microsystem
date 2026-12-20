@@ -20,7 +20,7 @@ def ppm_token(blob, index):
         raise RuntimeError("truncated PPM header")
     return blob[start:index], index
 
-def decode(path):
+def decode(path, expected_size=(1024, 768)):
     data = Path(path).read_bytes()
     if data.startswith(b"P6"):
         magic, cursor = ppm_token(data, 0)
@@ -33,7 +33,8 @@ def decode(path):
             raise RuntimeError("missing PPM separator")
         cursor += 1
         pixels = data[cursor:cursor + width * height * 3]
-        if magic != b"P6" or maxval != 255 or len(pixels) != width * height * 3:
+        if ((width, height) != expected_size or magic != b"P6"
+                or maxval != 255 or len(pixels) != width * height * 3):
             raise RuntimeError(f"invalid PPM screenshot: {path}")
         return width, height, pixels
     if data[:8] != b"\x89PNG\r\n\x1a\n":
@@ -55,7 +56,7 @@ def decode(path):
         elif kind == b"IEND":
             break
     channels = {2: 3, 6: 4}.get(color_type)
-    if (width, height, bit_depth, interlace) != (1024, 768, 8, 0) or channels is None:
+    if (width, height) != expected_size or (bit_depth, interlace) != (8, 0) or channels is None:
         raise RuntimeError(f"invalid PNG geometry/format: {path}")
     raw = zlib.decompress(bytes(compressed))
     stride = width * channels
@@ -92,12 +93,10 @@ def decode(path):
         pixels = b"".join(pixels[index:index + 3] for index in range(0, len(pixels), 4))
     return width, height, bytes(pixels)
 
-def normalize_capture(path):
+def normalize_capture(path, expected_size=(1024, 768)):
     """Keep the main QMP artifact in PNG format across QEMU versions."""
-    image = decode(path)
+    image = decode(path, expected_size)
     width, height, rgb = image
-    if (width, height) != (1024, 768):
-        raise RuntimeError(f"unexpected GUI geometry: {width}x{height}")
     colors = {pixel(image, x, y) for y in range(0, height, 16) for x in range(0, width, 16)}
     if len(colors) < 2:
         raise RuntimeError("screendump pixels lack visible color diversity")
@@ -123,6 +122,27 @@ def pixel(image, x, y):
         raise RuntimeError(f"pixel out of range: {(x, y)}")
     offset = (y * width + x) * 3
     return tuple(pixels[offset:offset + 3])
+
+
+def check_integer_scale(image, scale):
+    """Check every replica, including stale rows when the scanout stride changes."""
+    width, height, rgb = image
+    if scale < 1 or width % scale or height % scale:
+        raise RuntimeError(f"invalid integer scale {width}x{height} at {scale}x")
+    if scale == 1:
+        return
+    stride = width * 3
+    for y in range(0, height, scale):
+        start = y * stride
+        row = rgb[start:start + stride]
+        for replica in range(1, scale):
+            below = start + replica * stride
+            if row != rgb[below:below + stride]:
+                raise RuntimeError(f"unequal vertically scaled pixels at rows {y}, {y+replica}")
+            for channel in range(3):
+                if row[channel::scale * 3] != row[replica * 3 + channel::scale * 3]:
+                    raise RuntimeError(f"unequal horizontally scaled pixels at row {y}")
+
 
 def row_color_count(image, y, color):
     width, _, pixels = image

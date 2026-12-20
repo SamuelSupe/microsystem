@@ -5,10 +5,12 @@ use alloc::{
 };
 use core::fmt::Write;
 use microsystem_abi::{
-    CapHandle, Message, Rights, Status, boot_cap, filesystem::Operation as Fs, identity::Operation,
-    protocol, service,
+    CapHandle, Message, Rights, Status, boot_cap, filesystem::Operation as Fs, gui,
+    identity::Operation, protocol, service,
 };
-use microsystem_identity::{ADMIN, Actor, GUEST_UID, OPERATOR, READER, Snapshot};
+use microsystem_identity::{
+    ADMIN, Actor, GUEST_UID, MOBILE_DOCUMENTS, MOBILE_UID, OPERATOR, READER, Snapshot,
+};
 use sha2::{Digest, Sha256};
 
 const ACCOUNTS: &str = "/.system/accounts";
@@ -21,6 +23,7 @@ pub struct Registry {
     ready: bool,
     pub(super) next_poll: u64,
     ssh_start: u64,
+    logged_out: bool,
 }
 impl Registry {
     pub fn new() -> Self {
@@ -28,6 +31,15 @@ impl Registry {
             ready: false,
             next_poll: 0,
             ssh_start: 0,
+            logged_out: false,
+        }
+    }
+    pub fn storage_lost(&mut self) {
+        if gui::MOBILE && self.ready {
+            self.logged_out = !snapshot().is_ok_and(|s| s.desktop_uid == MOBILE_UID);
+            self.ready = false;
+            self.next_poll = 0;
+            publish(&Snapshot::EMPTY);
         }
     }
     pub fn poll(&mut self) {
@@ -35,7 +47,11 @@ impl Registry {
         if now < self.next_poll {
             return;
         }
-        self.next_poll = now.saturating_add(1_000_000_000);
+        self.next_poll = now.saturating_add(if gui::MOBILE && !self.ready {
+            100_000_000
+        } else {
+            1_000_000_000
+        });
         if !self.ready {
             let mut info = service::InfoV1::EMPTY;
             if microsystem_user_rt::service_status(4, &mut info).is_err()
@@ -43,7 +59,7 @@ impl Registry {
             {
                 return;
             }
-            match load() {
+            match load(self.logged_out) {
                 Ok(snapshot) => {
                     publish(&snapshot);
                     self.ready = true;
@@ -60,6 +76,9 @@ impl Registry {
                     self.next_poll = now.saturating_add(10_000_000_000);
                 }
             }
+        }
+        if gui::MOBILE {
+            return;
         }
         let mut info = service::InfoV1::EMPTY;
         if self.ready
@@ -261,6 +280,9 @@ pub fn process_owner(pid: u64, actor: Actor) {
 }
 pub fn desktop_actor() -> Result<Actor, Status> {
     let s = snapshot()?;
+    if gui::MOBILE {
+        return Ok(s.mobile_user()?.actor());
+    }
     s.uid(s.desktop_uid)
         .filter(|u| u.enabled())
         .map(|u| u.actor())
@@ -356,11 +378,14 @@ fn execute(state: &mut Snapshot, actor: Actor, peer: u32, command: &str) -> Resu
             revoked = Some(uid);
         }
         ["switch", name] => {
-            let uid = state
+            let user = state
                 .find(name)
                 .filter(|u| u.enabled())
-                .ok_or(Status::NotFound)?
-                .uid;
+                .ok_or(Status::NotFound)?;
+            if gui::MOBILE && (user.uid != MOBILE_UID || user.role != OPERATOR) {
+                return Err(Status::AccessDenied);
+            }
+            let uid = user.uid;
             switch_desktop(state, uid);
         }
         ["logout"] => {
@@ -400,13 +425,18 @@ fn switch_desktop(state: &mut Snapshot, uid: u32) {
             let _ = microsystem_user_rt::thread_kill(14 + slot as u64, -15);
         }
     }
+    assign_desktop(state, uid);
+    publish(state);
+    for pid in [7, 8, 9, 10] {
+        if service::enabled(pid as usize - 1) {
+            let _ = microsystem_user_rt::service_stop(pid, -15);
+        }
+    }
+}
+fn assign_desktop(state: &mut Snapshot, uid: u32) {
     state.desktop_uid = uid;
     for index in [6, 7, 8, 9] {
         state.core_uids[index] = uid;
-    }
-    publish(state);
-    for pid in [7, 8, 9, 10] {
-        let _ = microsystem_user_rt::service_stop(pid, -15);
     }
 }
 fn terminate_user(state: &mut Snapshot, uid: u32) {
@@ -476,7 +506,7 @@ fn save(state: &Snapshot) -> Result<(), Status> {
     super::native::fs(Fs::Fsync, ACCOUNTS, &[], 0)?;
     Ok(())
 }
-fn load() -> Result<Snapshot, Status> {
+fn load(logged_out: bool) -> Result<Snapshot, Status> {
     let mut state = Snapshot::defaults(DEFAULT_KEY);
     match super::native::read(ACCOUNTS, ACCOUNT_BYTES + 32) {
         Ok(data) => {
@@ -498,6 +528,15 @@ fn load() -> Result<Snapshot, Status> {
             state.validate()?;
         }
         Err(Status::NotFound) => {
+            if gui::MOBILE {
+                // A previously provisioned volume must never silently re-create
+                // the account that owned its documents.
+                match super::native::fs(Fs::Stat, MOBILE_DOCUMENTS, &[], 0) {
+                    Err(Status::NotFound) => {}
+                    Ok(_) => return Err(Status::Corrupt),
+                    Err(status) => return Err(status),
+                }
+            }
             for user in state.users.iter().filter(|u| u.name[0] != 0) {
                 create_home(user)?;
             }
@@ -507,6 +546,34 @@ fn load() -> Result<Snapshot, Status> {
             audit(0, "accounts-initialized", "root,micro,guest")?;
         }
         Err(status) => return Err(status),
+    }
+    if gui::MOBILE {
+        assign_desktop(&mut state, MOBILE_UID);
+        if logged_out || state.mobile_user().is_err() {
+            assign_desktop(&mut state, GUEST_UID);
+            let _ = microsystem_user_rt::debug_write(b"[identity] mobile recovery=true\n");
+        } else {
+            let user = state.mobile_user()?;
+            let owner = u64::from(user.uid) | u64::from(user.gid) << 32;
+            let private_directory = |path| {
+                let info = super::native::fs(Fs::Stat, path, &[], 0)?;
+                if info.words[0] == 2 && info.words[2] == 0o700 && info.words[3] == owner {
+                    Ok(())
+                } else {
+                    Err(Status::AccessDenied)
+                }
+            };
+            private_directory(user.home())?;
+            if private_directory(MOBILE_DOCUMENTS) == Err(Status::NotFound) {
+                super::native::fs(Fs::Mkdir, MOBILE_DOCUMENTS, &[], 0)?;
+                super::native::fs(Fs::Chown, MOBILE_DOCUMENTS, &[], owner)?;
+                super::native::fs(Fs::Chmod, MOBILE_DOCUMENTS, &[], 0o700)?;
+                super::native::fs(Fs::Fsync, MOBILE_DOCUMENTS, &[], 0)?;
+            }
+            private_directory(MOBILE_DOCUMENTS)?;
+            let _ = microsystem_user_rt::debug_write(b"[identity] mobile uid=1000 role=operator\n");
+        }
+        return Ok(state);
     }
     super::native::fs(Fs::Mkdir, "/.system/ssh", &[], 0)?;
     match super::native::fs(Fs::Stat, "/.system/ssh/host.key", &[], 0) {

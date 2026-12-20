@@ -154,6 +154,42 @@ pub enum Syscall {
     IpcTryRecv = 46,
     SleepUntil = 47,
     NotificationWaitMasked = 48,
+    GuiRotate = 49,
+    MobileTask = 50,
+}
+
+/// Windowd only. PID and per-launch token identify one dynamic Mica GUI session.
+pub mod mobile_task {
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    #[repr(u64)]
+    pub enum Operation {
+        Inspect = 0,
+        Freeze = 1,
+        Thaw = 2,
+        Reclaim = 3,
+    }
+
+    pub const SYNC_IPC: u32 = 1;
+    pub const ASYNC_IPC: u32 = 2;
+    pub const DEVICE: u32 = 4;
+    pub const RUNNING: u32 = 8;
+
+    /// shared_pages includes gui_pages. CPU ticks aggregate both processors.
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    #[repr(C)]
+    pub struct InfoV1 {
+        pub version: u32,
+        pub frozen: u32,
+        pub dispatches: u64,
+        pub cpu_ticks: u64,
+        pub wakeups: u64,
+        pub anonymous_pages: u32,
+        pub shared_pages: u32,
+        pub gui_pages: u32,
+        pub free_pages: u32,
+        pub blockers: u32,
+        pub reserved: u32,
+    }
 }
 
 /// SleepUntil flag for servers that poll more than one owned endpoint.
@@ -206,6 +242,21 @@ pub mod service {
         "init", "console", "block", "mfs", "shell", "devmgr", "windowd", "terminal", "files",
         "monitor", "sshd", "netd", "db",
     ];
+
+    // Keep service slots stable across profiles. Only the active set changes.
+    pub const MOBILE_SLOTS: [usize; 9] = [0, 5, 1, 2, 3, 12, 4, 11, 6];
+    pub const MOBILE_MASK: u32 = {
+        let mut mask = 0;
+        let mut index = 0;
+        while index < MOBILE_SLOTS.len() {
+            mask |= 1 << MOBILE_SLOTS[index];
+            index += 1;
+        }
+        mask
+    };
+    pub const fn enabled(slot: usize) -> bool {
+        slot < NAMES.len() && (!super::gui::MOBILE || MOBILE_MASK & (1 << slot) != 0)
+    }
 
     #[repr(u16)]
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -308,6 +359,48 @@ pub mod process {
 }
 
 pub mod filesystem {
+    /// One asynchronous windowd request at a time. The mobile profile reuses
+    /// the otherwise inactive terminal's 4 KiB shared page for the payload.
+    /// Words 0..4 carry document ID, base version, byte offset, total length,
+    /// and user epoch. Settings use bits 0..=5 in word 0 (Chinese input,
+    /// reduced motion, buttons, large text, mute Notes, mute Files).
+    /// Draft word 5 packs the UTF-8 cursor offset (low u32) and scroll (high
+    /// u32). Read replies carry count, version, length, ID, position, status.
+    /// Continue with that ID, version, length and position at the next offset.
+    pub mod mobile {
+        pub const LIST: u16 = 0x110;
+        pub const READ: u16 = 0x111;
+        pub const SAVE: u16 = 0x112;
+        pub const PREFERENCES: u16 = 0x113;
+        /// PREFERENCES word 5 on the first request of a new windowd instance.
+        pub const NEW_SHELL: u64 = 1;
+        pub const SET_PREFERENCES: u16 = 0x114;
+        pub const DRAFT: u16 = 0x115;
+        pub const SAVE_DRAFT: u16 = 0x116;
+        pub const CLEAR_DRAFT: u16 = 0x117;
+        pub const SUSPEND_SYNC: u16 = 0x118;
+        // Managed Mica broker: requests carry slot, endpoint token, PID,
+        // operation argument, user epoch and operation-specific metadata.
+        // A reply carries payload bytes, version, rights, schema, extra and status.
+        pub const APP_INFO: u16 = 0x120;
+        pub const APP_STAGE: u16 = 0x121;
+        pub const APP_ROLLBACK: u16 = 0x122;
+        pub const APP_ABORT: u16 = 0x123;
+        pub const APP_UNINSTALL: u16 = 0x124;
+        pub const APP_START: u16 = 0x125;
+        pub const APP_CONFIRM: u16 = 0x126;
+        pub const APP_PRIVATE: u16 = 0x127;
+        pub const APP_GRANT: u16 = 0x128;
+        pub const APP_REVOKE: u16 = 0x129;
+        pub const APP_READ: u16 = 0x12a;
+        pub const APP_WRITE: u16 = 0x12b;
+        pub const APP_INSPECT: u16 = 0x12c;
+        pub const MAX_BYTES: usize = 16 * 1024;
+        pub const MAX_LINES: usize = 32;
+        pub const PAGE: usize = 4096;
+        pub const MAX_NOTES: u32 = (PAGE / 4) as u32;
+    }
+
     pub const SCRIPT_REGISTER: u16 = 0x100;
     pub const SCRIPT_UNREGISTER: u16 = 0x101;
     pub const SCRIPT_REQUEST_MAGIC: u64 = u64::from_le_bytes(*b"MICAFS01");
@@ -601,16 +694,117 @@ pub mod script {
 
 pub mod gui {
     pub const VERSION: u16 = 1;
-    pub const WIDTH: u32 = 1024;
-    pub const HEIGHT: u32 = 768;
-    pub const MENU_HEIGHT: u32 = 30;
-    pub const DOCK_HEIGHT: u32 = 80;
+
+    /// Trusted XRGB8888 scanout. Neither client-supplied geometry nor
+    /// the final page's padding may extend the visible framebuffer.
+    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    pub struct DisplayMode {
+        pub width: u32,
+        pub height: u32,
+        pub scale: u32,
+    }
+
+    impl DisplayMode {
+        const fn for_profile(mobile: Option<&str>) -> Self {
+            let scale = match mobile {
+                None => {
+                    return Self {
+                        width: 1024,
+                        height: 768,
+                        scale: 1,
+                    };
+                }
+                Some(value) => match value.as_bytes() {
+                    b"1" => 1,
+                    b"2" => 2,
+                    _ => panic!("MICROSYSTEM_MOBILE must be 1 or 2"),
+                },
+            };
+            Self {
+                width: 360 * scale,
+                height: 800 * scale,
+                scale,
+            }
+        }
+
+        /// Select the orientation without changing scale or framebuffer size.
+        pub const fn oriented(self, landscape: bool) -> Self {
+            if (self.width > self.height) == landscape {
+                self
+            } else {
+                Self {
+                    width: self.height,
+                    height: self.width,
+                    scale: self.scale,
+                }
+            }
+        }
+
+        pub const fn stride_bytes(self) -> usize {
+            self.width as usize * 4
+        }
+
+        pub const fn framebuffer_bytes(self) -> usize {
+            self.stride_bytes() * self.height as usize
+        }
+
+        pub const fn framebuffer_pages(self) -> u32 {
+            self.framebuffer_bytes().div_ceil(4096) as u32
+        }
+
+        pub const fn full_rect(self) -> Rect {
+            Rect {
+                x: 0,
+                y: 0,
+                width: self.width,
+                height: self.height,
+            }
+        }
+
+        /// The v1 present syscall reserves four zero words for a full update.
+        /// Validate before narrowing any of the untrusted register values.
+        pub fn present_rect(self, [x, y, width, height]: [u64; 4]) -> Option<Rect> {
+            if [x, y, width, height] == [0; 4] {
+                return Some(self.full_rect());
+            }
+            if width == 0
+                || height == 0
+                || x.checked_add(width)? > self.width as u64
+                || y.checked_add(height)? > self.height as u64
+            {
+                return None;
+            }
+            Some(Rect {
+                x: i32::try_from(x).ok()?,
+                y: i32::try_from(y).ok()?,
+                width: width as u32,
+                height: height as u32,
+            })
+        }
+    }
+
+    const PROFILE: Option<&str> = option_env!("MICROSYSTEM_MOBILE");
+    pub const MOBILE: bool = PROFILE.is_some();
+    pub const DISPLAY: DisplayMode = DisplayMode::for_profile(PROFILE);
+    pub const SCALE: u32 = DISPLAY.scale;
+    pub const WIDTH: u32 = DISPLAY.width;
+    pub const HEIGHT: u32 = DISPLAY.height;
+    pub const LOGICAL_WIDTH: u32 = WIDTH / SCALE;
+    pub const LOGICAL_HEIGHT: u32 = HEIGHT / SCALE;
+    pub const STRIDE_BYTES: usize = DISPLAY.stride_bytes();
+    pub const FRAMEBUFFER_BYTES: usize = DISPLAY.framebuffer_bytes();
+    pub const FRAMEBUFFER_PAGES: u32 = DISPLAY.framebuffer_pages();
+    const _: () = assert!(FRAMEBUFFER_BYTES <= u32::MAX as usize);
+
+    // Windows use logical units. Only damage and scanout use physical pixels.
+    pub const MENU_HEIGHT: u32 = if MOBILE { 32 } else { 30 };
+    pub const DOCK_HEIGHT: u32 = if MOBILE { 24 } else { 80 };
     pub const TITLE_HEIGHT: u32 = 32;
     pub const WORK_AREA: Rect = Rect {
         x: 0,
         y: MENU_HEIGHT as i32,
-        width: WIDTH,
-        height: HEIGHT - MENU_HEIGHT - DOCK_HEIGHT,
+        width: LOGICAL_WIDTH,
+        height: LOGICAL_HEIGHT - MENU_HEIGHT - DOCK_HEIGHT,
     };
     pub const COMMAND_BYTES: usize = 64 * 1024;
     pub const EVENT_BYTES: usize = 4096;
@@ -629,6 +823,29 @@ pub mod gui {
     pub const MAX_CLIENT_WINDOWS: usize = 4;
     pub const CLIPBOARD_BYTES: usize = 4096;
 
+    /// One MobileEdit at a time owns the payload after COMMAND_HEADER_BYTES,
+    /// until the matching MobileNote reply. All lengths and offsets are bytes.
+    pub mod mobile {
+        pub const LOAD: u32 = 1;
+        pub const INSERT: u32 = 2;
+        pub const BACKSPACE: u32 = 3;
+        pub const LEFT: u32 = 4;
+        pub const RIGHT: u32 = 5;
+        pub const SEEK: u32 = 6;
+        // Managed sessions receive one bounded input. Their reply concatenates
+        // private state (or proposed export) and text for the system view.
+        pub const APP_START: u32 = 20;
+        pub const APP_IMPORT: u32 = 21;
+        pub const APP_EXPORT: u32 = 22;
+        pub const APP_DATA_BYTES: usize = 4096;
+        pub const APP_VIEW_BYTES: usize = 512;
+
+        pub const OK: u64 = 0;
+        pub const TOO_LONG: u64 = 1;
+        pub const TOO_MANY_LINES: u64 = 2;
+        pub const INVALID: u64 = 3;
+    }
+
     #[repr(u16)]
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     pub enum Operation {
@@ -646,6 +863,8 @@ pub mod gui {
         ClipboardWrite = 12,
         /// Windowd requests a read-only sample over the monitor event endpoint.
         MonitorSample = 13,
+        /// [window, text bytes, caret, sequence, edit result, 0]
+        MobileNote = 14,
     }
 
     /// The monitor owns SystemInfo. The compositor only receives these
@@ -700,6 +919,8 @@ pub mod gui {
         Monitor = 3,
         Reader = 4,
         Editor = 5,
+        Capture = 6,
+        Review = 7,
     }
 
     impl Application {
@@ -710,6 +931,16 @@ pub mod gui {
                 3 => Some(Self::Monitor),
                 4 => Some(Self::Reader),
                 5 => Some(Self::Editor),
+                6 if MOBILE => Some(Self::Capture),
+                7 if MOBILE => Some(Self::Review),
+                _ => None,
+            }
+        }
+
+        pub const fn managed_slot(self) -> Option<u32> {
+            match self {
+                Self::Capture if MOBILE => Some(1),
+                Self::Review if MOBILE => Some(2),
                 _ => None,
             }
         }
@@ -787,6 +1018,8 @@ pub mod gui {
         Configure = 7,
         Expose = 8,
         CloseRequested = 9,
+        /// [command, text bytes or seek offset, sequence, 0, 0, 0]
+        MobileEdit = 10,
     }
 
     #[repr(C)]
@@ -851,6 +1084,55 @@ pub mod gui {
         pub dropped_pointer_moves: u32,
         pub flags: u32,
         pub reserved: [u32; 10],
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::DisplayMode;
+
+        #[test]
+        fn rotation_keeps_backing_and_changes_stride_and_visible_bounds() {
+            for (profile, width, height) in [("1", 800, 360), ("2", 1600, 720)] {
+                let portrait = DisplayMode::for_profile(Some(profile));
+                let landscape = portrait.oriented(true);
+                assert_eq!((landscape.width, landscape.height), (width, height));
+                assert_eq!(landscape.scale, portrait.scale);
+                assert_eq!(landscape.stride_bytes(), width as usize * 4);
+                assert_eq!(landscape.framebuffer_pages(), portrait.framebuffer_pages());
+                assert_eq!(landscape.framebuffer_bytes(), portrait.framebuffer_bytes());
+                assert_eq!(landscape.oriented(true), landscape);
+                assert_eq!(landscape.oriented(false), portrait);
+                let (w, h) = (u64::from(width), u64::from(height));
+                assert!(landscape.present_rect([0, 0, h, w]).is_none());
+                assert!(portrait.present_rect([0, 0, w, h]).is_none());
+                assert!(landscape.present_rect([w - 1, h - 1, 1, 1]).is_some());
+                assert!(landscape.present_rect([w - 1, h - 1, 1, 2]).is_none());
+                assert!(landscape.present_rect([0, 0, u64::MAX, 1]).is_none());
+            }
+        }
+
+        #[test]
+        fn present_includes_the_last_pixel_but_never_page_padding() {
+            for (profile, width, height, pages) in [
+                (None, 1024, 768, 768),
+                (Some("1"), 360, 800, 282),
+                (Some("2"), 720, 1600, 1125),
+            ] {
+                let mode = DisplayMode::for_profile(profile);
+                let full = mode.present_rect([0; 4]).unwrap();
+                assert_eq!((full.width, full.height), (width, height));
+                assert_eq!(mode.framebuffer_pages(), pages);
+                let (w, h) = (u64::from(width), u64::from(height));
+                let last = mode.present_rect([w - 1, h - 1, 1, 1]).unwrap();
+                let end = last.y as usize * mode.stride_bytes() + (last.x as usize + 1) * 4;
+                assert_eq!(end, mode.framebuffer_bytes());
+                assert!(mode.present_rect([w - 1, h - 1, 2, 1]).is_none());
+                assert!(mode.present_rect([0, h, 1, 1]).is_none());
+                assert!(mode.present_rect([0, 0, w, 0]).is_none());
+                assert!(mode.present_rect([u64::MAX, 0, 1, 1]).is_none());
+                assert!(mode.present_rect([0, 1, 1, u64::MAX]).is_none());
+            }
+        }
     }
 }
 

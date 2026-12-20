@@ -81,7 +81,7 @@ impl Supervisor {
         }
     }
 
-    pub fn poll(&mut self) {
+    pub fn poll(&mut self, identities: &mut super::identity::Registry) {
         let now = microsystem_user_rt::clock_now().unwrap_or(0);
         if now < self.next_poll {
             return;
@@ -110,9 +110,12 @@ impl Supervisor {
                 self.recovery[task].failed_start = info.starts;
                 // Identity changes and explicit service requests terminate with SIGTERM.
                 self.recovery[task].planned |= info.exit_status == -15;
+                if task == 3 {
+                    identities.storage_lost();
+                }
                 self.stop_dependants(task, &infos);
                 if matches!(task, 3 | 6 | 10 | 11) {
-                    super::terminate_script_sessions();
+                    super::terminate_script_sessions(task == 11);
                 }
             }
         }
@@ -120,7 +123,8 @@ impl Supervisor {
         for task in [1, 5, 2, 3, 12, 11, 10, 6, 7, 8, 9, 4] {
             let info = infos[task];
             let recovery = &mut self.recovery[task];
-            if info.starts == 0
+            if !service::enabled(task)
+                || info.starts == 0
                 || info.state != service::STOPPED
                 || recovery.held
                 || (!recovery.planned && now < recovery.next_ns)
@@ -132,6 +136,9 @@ impl Supervisor {
                 recovery.held = true;
                 report(task, b" restart-budget-exhausted=true\n");
                 continue;
+            }
+            if task == 6 && microsystem_abi::gui::MOBILE {
+                identities.poll();
             }
             let result = microsystem_user_rt::thread_start(super::program_id(service::NAMES[task]));
             // A healthy consumer stopped with its provider can resume immediately.

@@ -5,7 +5,7 @@ use super::{
 };
 use core::cell::UnsafeCell;
 use microsystem_abi::{Status, virtual_memory as vm};
-use microsystem_kernel::vm::AddressSpace;
+use microsystem_kernel::vm::{AddressSpace, application_frames_available};
 
 struct Spaces(UnsafeCell<[AddressSpace; TASK_COUNT]>);
 unsafe impl Sync for Spaces {}
@@ -146,9 +146,17 @@ fn map_missing_page(task: usize, address: u64, write: bool) -> Result<bool, Stat
     if descriptor(task, address).is_some_and(arch::page_table_present) {
         return Ok(false);
     }
-    if task >= super::APPLICATION_START && physical_memory::free_frames() <= 64 {
-        space.allocation_failures += 1;
-        return Err(Status::NoMemory);
+    if task >= super::APPLICATION_START {
+        // The first fault in a 2 MiB anonymous range can allocate both a
+        // page table and a data page. Fixed heaps already have their tables.
+        let new_table = !is_heap(task, address)
+            && !arch::page_table_present(
+                task_memory(task).ok_or(Status::Fault)?.level2[(address >> 21) as usize],
+            );
+        if !application_frames_available(physical_memory::free_frames(), 1, new_table as usize) {
+            space.allocation_failures += 1;
+            return Err(Status::NoMemory);
+        }
     }
     let page = match physical_memory::allocate_zeroed() {
         Ok(page) => page,
@@ -321,12 +329,13 @@ fn commit_range(task: usize, start: u64, bytes: u64) -> Result<(), Status> {
             .filter(|index| !arch::page_table_present(memory.level2[*index as usize]))
             .count();
     }
-    let reserve = if task >= super::APPLICATION_START {
-        64
+    let free = physical_memory::free_frames();
+    let available = if task >= super::APPLICATION_START {
+        application_frames_available(free, needed, tables)
     } else {
-        0
+        free >= needed + tables
     };
-    if physical_memory::free_frames() < needed + tables + reserve {
+    if !available {
         space(task).allocation_failures += 1;
         return Err(Status::NoMemory);
     }

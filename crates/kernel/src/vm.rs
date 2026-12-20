@@ -1,6 +1,14 @@
 use crate::memory::PAGE_SIZE;
 use microsystem_abi::{Status, virtual_memory as vm};
 
+/// Application frames and their page tables share the same physical reserve.
+pub fn application_frames_available(free: usize, pages: usize, tables: usize) -> bool {
+    const CORE_RESERVE: usize = 64;
+    free.checked_sub(CORE_RESERVE)
+        .and_then(|usable| usable.checked_sub(pages))
+        .is_some_and(|remaining| remaining >= tables)
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Region {
     pub start: u64,
@@ -218,6 +226,16 @@ mod tests {
         space.resize(first, PAGE_SIZE).unwrap();
         assert!(space.find(first + PAGE_SIZE).is_none());
         assert_eq!(space.reserve(0, PAGE_SIZE, vm::READ).unwrap(), second);
+    }
+
+    #[test]
+    fn first_fault_in_a_new_branch_must_leave_room_for_service_recovery() {
+        assert!(application_frames_available(65, 1, 0));
+        assert!(!application_frames_available(65, 1, 1));
+        assert!(application_frames_available(66, 1, 1));
+        assert!(!application_frames_available(64, 1, 0));
+        assert!(!application_frames_available(64 + 513 + 1, 513, 2));
+        assert!(application_frames_available(64 + 513 + 2, 513, 2));
     }
 
     #[test]

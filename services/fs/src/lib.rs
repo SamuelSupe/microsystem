@@ -7,6 +7,7 @@ use alloc::vec::Vec;
 use mfs1::{Attributes, BlockDevice, Error, Metadata, Stats};
 
 pub mod access;
+pub mod mobile;
 mod vfs;
 mod volume;
 use vfs::Vfs;
@@ -177,36 +178,52 @@ impl<D: BlockDevice> FileService<D> {
 #[cfg(test)]
 mod tests {
     extern crate std;
+    mod managed;
     use super::*;
     use alloc::rc::Rc;
-    use core::cell::RefCell;
+    use core::cell::{Cell, RefCell};
     use mfs1::BLOCK_SIZE;
+    use microsystem_abi::{Message, Status, filesystem::mobile::*, protocol};
+    use microsystem_identity::{MOBILE_DOCUMENTS, MOBILE_HOME, MOBILE_UID, Snapshot};
 
     #[derive(Clone)]
-    struct Disk(Rc<RefCell<Vec<[u8; BLOCK_SIZE]>>>);
+    struct Disk {
+        blocks: Rc<RefCell<Vec<[u8; BLOCK_SIZE]>>>,
+        // Fail the nth subsequent flush, then disarm. Zero disables faults.
+        fail_flush_at: Rc<Cell<usize>>,
+    }
     impl BlockDevice for Disk {
         fn block_count(&self) -> u64 {
-            self.0.borrow().len() as u64
+            self.blocks.borrow().len() as u64
         }
         fn read_block(&mut self, block: u64, output: &mut [u8; BLOCK_SIZE]) -> Result<(), Error> {
-            output.copy_from_slice(self.0.borrow().get(block as usize).ok_or(Error::Io)?);
+            output.copy_from_slice(self.blocks.borrow().get(block as usize).ok_or(Error::Io)?);
             Ok(())
         }
         fn write_block(&mut self, block: u64, bytes: &[u8; BLOCK_SIZE]) -> Result<(), Error> {
             *self
-                .0
+                .blocks
                 .borrow_mut()
                 .get_mut(block as usize)
                 .ok_or(Error::Io)? = *bytes;
             Ok(())
         }
         fn flush(&mut self) -> Result<(), Error> {
-            Ok(())
+            let remaining = self.fail_flush_at.get();
+            self.fail_flush_at.set(remaining.saturating_sub(1));
+            if remaining == 1 {
+                Err(Error::Io)
+            } else {
+                Ok(())
+            }
         }
     }
 
     fn prepared() -> (Disk, FileService<Disk>) {
-        let disk = Disk(Rc::new(RefCell::new(alloc::vec![[0; BLOCK_SIZE]; 8192])));
+        let disk = Disk {
+            blocks: Rc::new(RefCell::new(alloc::vec![[0; BLOCK_SIZE]; 8192])),
+            fail_flush_at: Rc::new(Cell::new(0)),
+        };
         mfs1::format(disk.clone()).unwrap();
         let mut service = FileService::mount(disk.clone(), 0).unwrap();
         service.set_timestamp(1234);
@@ -215,6 +232,339 @@ mod tests {
         }
         service.sync().unwrap();
         (disk, service)
+    }
+
+    fn mobile_fixture() -> (Disk, FileService<Disk>, Snapshot) {
+        let (disk, mut fs) = prepared();
+        let mut session = Snapshot::defaults([1; 32]);
+        session.desktop_uid = MOBILE_UID;
+        session.core_uids[6] = MOBILE_UID;
+        fs.mkdir("/home").unwrap();
+        for path in [MOBILE_HOME, MOBILE_DOCUMENTS] {
+            fs.mkdir(path).unwrap();
+            fs.chown(path, MOBILE_UID, MOBILE_UID).unwrap();
+            fs.chmod(path, 0o700).unwrap();
+        }
+        fs.sync().unwrap();
+        (disk, fs, session)
+    }
+
+    fn mobile_request(
+        documents: &mut mobile::Documents,
+        fs: &mut FileService<Disk>,
+        session: &Snapshot,
+        opcode: u16,
+        words: [u64; 6],
+        page: &mut [u8; PAGE],
+    ) -> Result<[u64; 6], Status> {
+        let mut request = Message::new(protocol::FILESYSTEM, opcode);
+        request.words = words;
+        let mut reply = Message::new(protocol::FILESYSTEM, opcode);
+        documents.request(fs, session, &request, page, &mut reply, |_| {})?;
+        Ok(reply.words)
+    }
+
+    #[test]
+    fn mobile_revision_is_atomic_across_pages_and_retries_and_survives_remount() {
+        let (disk, mut fs, mut session) = mobile_fixture();
+        let mut documents = mobile::Documents::default();
+        let mut page = [0; PAGE];
+        let mut reply = Message::new(protocol::FILESYSTEM, SAVE);
+        let mut request = Message::new(protocol::FILESYSTEM, SAVE);
+        let epoch = session.mobile_user().unwrap().epoch as u64;
+        let path = "/home/micro/Documents/note-1.txt";
+        let body = "a".repeat(PAGE - 1) + "现场记录";
+        request.words = [1, 0, 0, body.len() as u64, epoch, 0];
+        page.copy_from_slice(&body.as_bytes()[..PAGE]);
+        documents
+            .request(&mut fs, &session, &request, &mut page, &mut reply, |_| {})
+            .unwrap();
+        assert_eq!(fs.read(path), Err(Error::NotFound));
+        request.words[2] = PAGE as u64;
+        page[..body.len() - PAGE].copy_from_slice(&body.as_bytes()[PAGE..]);
+        documents
+            .request(&mut fs, &session, &request, &mut page, &mut reply, |_| {})
+            .unwrap();
+        assert_eq!(reply.words[1], 1);
+        let mut fs = FileService::mount(disk.clone(), 0).unwrap();
+        assert_eq!(
+            fs.read(path).unwrap(),
+            alloc::format!("MSNOTE1 1\n{body}").as_bytes()
+        );
+        let attributes = fs.attributes(path).unwrap();
+        assert_eq!((attributes.uid, attributes.mode), (MOBILE_UID, 0o600));
+
+        request.words = [1, 1, 0, 3, epoch, 0];
+        page[..3].copy_from_slice(b"new");
+        for _ in 0..2 {
+            documents
+                .request(&mut fs, &session, &request, &mut page, &mut reply, |_| {})
+                .unwrap();
+            assert_eq!(reply.words[1], 2);
+        }
+        page[..3].copy_from_slice(b"old");
+        assert_eq!(
+            documents.request(&mut fs, &session, &request, &mut page, &mut reply, |_| {}),
+            Err(Status::Busy)
+        );
+        request.opcode = SET_PREFERENCES;
+        request.words = [6, 0, 0, 0, epoch, 0];
+        documents
+            .request(&mut fs, &session, &request, &mut page, &mut reply, |_| {})
+            .unwrap();
+        let mut fs = FileService::mount(disk, 0).unwrap();
+        assert_eq!(fs.read(path).unwrap(), b"MSNOTE1 2\nnew");
+        request.opcode = PREFERENCES;
+        documents
+            .request(&mut fs, &session, &request, &mut page, &mut reply, |_| {})
+            .unwrap();
+        assert_eq!(reply.words[0], 6);
+
+        request.opcode = READ;
+        request.words[0] = 1;
+        session.set_enabled(MOBILE_UID, false).unwrap();
+        session.set_enabled(MOBILE_UID, true).unwrap();
+        assert_eq!(
+            documents.request(&mut fs, &session, &request, &mut page, &mut reply, |_| {}),
+            Err(Status::AccessDenied)
+        );
+    }
+
+    #[test]
+    fn mobile_draft_round_trips_empty_and_full_utf8_bodies_without_touching_newer_notes() {
+        let (disk, mut fs, session) = mobile_fixture();
+        let epoch = u64::from(session.mobile_user().unwrap().epoch);
+        let mut docs = mobile::Documents::default();
+        let mut page = [0; PAGE];
+        let draft = "/home/micro/.mobile-draft";
+        let note = "/home/micro/Documents/note-2.txt";
+        let first = [0, 0, 0, 0, epoch, 0];
+        mobile_request(
+            &mut docs,
+            &mut fs,
+            &session,
+            SAVE_DRAFT,
+            [2, 0, 0, 0, epoch, 0],
+            &mut page,
+        )
+        .unwrap();
+        assert_eq!(
+            mobile_request(&mut docs, &mut fs, &session, DRAFT, first, &mut page).unwrap(),
+            [0, 0, 0, 2, 0, 0]
+        );
+        assert_eq!(fs.read(draft).unwrap(), b"MSDRAFT1 2 0 0 0\n");
+        let attr = fs.attributes(draft).unwrap();
+        assert_eq!((attr.uid, attr.mode), (MOBILE_UID, 0o600));
+
+        let body = "x".repeat(PAGE - 1) + "中" + &"y".repeat(MAX_BYTES - PAGE - 2);
+        let position = (13 << 32) | (PAGE as u64 + 2);
+        for (i, chunk) in body.as_bytes().chunks_exact(PAGE).enumerate() {
+            page.copy_from_slice(chunk);
+            let words = [2, 1, (i * PAGE) as u64, MAX_BYTES as u64, epoch, position];
+            let reply =
+                mobile_request(&mut docs, &mut fs, &session, SAVE_DRAFT, words, &mut page).unwrap();
+            assert_eq!(reply[0], PAGE as u64);
+            if (i + 1) * PAGE < MAX_BYTES {
+                assert_eq!(fs.read(draft).unwrap(), b"MSDRAFT1 2 0 0 0\n");
+            }
+        }
+        drop(fs);
+        let mut fs = FileService::mount(disk.clone(), 0).unwrap();
+        let mut docs = mobile::Documents::default();
+        let mut newer = fs.read(draft).unwrap();
+        *newer.last_mut().unwrap() = b'z';
+        let mut words = first;
+        let mut read = Vec::new();
+        while read.len() < MAX_BYTES {
+            let reply =
+                mobile_request(&mut docs, &mut fs, &session, DRAFT, words, &mut page).unwrap();
+            assert_eq!(reply, [PAGE as u64, 1, MAX_BYTES as u64, 2, position, 0]);
+            read.extend_from_slice(&page);
+            if read.len() == PAGE {
+                // Same ID, version, cursor and length. A second fetch would
+                // otherwise mix two different bodies across the page split.
+                fs.write(draft, &newer).unwrap();
+                fs.fsync(draft).unwrap();
+            }
+            words = [
+                reply[3],
+                reply[1],
+                read.len() as u64,
+                reply[2],
+                epoch,
+                reply[4],
+            ];
+        }
+        assert_eq!(read, body.as_bytes());
+        for base in [0, 1] {
+            page[..3].copy_from_slice(if base == 0 { b"old" } else { b"new" });
+            mobile_request(
+                &mut docs,
+                &mut fs,
+                &session,
+                SAVE,
+                [2, base, 0, 3, epoch, 0],
+                &mut page,
+            )
+            .unwrap();
+        }
+        page[..3].copy_from_slice(b"old");
+        assert_eq!(
+            mobile_request(
+                &mut docs,
+                &mut fs,
+                &session,
+                SAVE,
+                [2, 1, 0, 3, epoch, 0],
+                &mut page
+            ),
+            Err(Status::Busy)
+        );
+        assert_eq!(fs.read(note).unwrap(), b"MSNOTE1 2\nnew");
+        assert_eq!(fs.read(draft).unwrap(), newer);
+
+        let staging = "/home/micro/.mobile-draft.pending";
+        fs.write(staging, b"interrupted stage").unwrap();
+        fs.fsync(staging).unwrap();
+        for _ in 0..2 {
+            mobile_request(&mut docs, &mut fs, &session, CLEAR_DRAFT, first, &mut page).unwrap();
+        }
+        let fs = FileService::mount(disk, 0).unwrap();
+        assert_eq!(fs.read(draft), Err(Error::NotFound));
+        assert_eq!(fs.read(staging), Err(Error::NotFound));
+        assert_eq!(fs.read(note).unwrap(), b"MSNOTE1 2\nnew");
+    }
+
+    #[test]
+    fn mobile_draft_rejects_invalid_cursor_partial_replay_and_stale_epoch() {
+        let (_, mut fs, mut session) = mobile_fixture();
+        let epoch = u64::from(session.mobile_user().unwrap().epoch);
+        let mut docs = mobile::Documents::default();
+        let mut page = [0; PAGE];
+        page[..3].copy_from_slice("中".as_bytes());
+        let draft = "/home/micro/.mobile-draft";
+        assert_eq!(
+            mobile_request(
+                &mut docs,
+                &mut fs,
+                &session,
+                SAVE_DRAFT,
+                [1, 0, 0, 3, epoch, 1],
+                &mut page
+            ),
+            Err(Status::Invalid)
+        );
+        let mut words = [1, 0, 0, PAGE as u64 + 1, epoch, 0];
+        page.fill(b'a');
+        mobile_request(&mut docs, &mut fs, &session, SAVE_DRAFT, words, &mut page).unwrap();
+        words[2] = PAGE as u64;
+        assert_eq!(
+            mobile_request(&mut docs, &mut fs, &session, SAVE, words, &mut page),
+            Err(Status::Invalid)
+        );
+        words[2] = 0;
+        mobile_request(&mut docs, &mut fs, &session, SAVE_DRAFT, words, &mut page).unwrap();
+        session.set_enabled(MOBILE_UID, false).unwrap();
+        session.set_enabled(MOBILE_UID, true).unwrap();
+        words[2] = PAGE as u64;
+        for opcode in [SAVE_DRAFT, DRAFT, CLEAR_DRAFT, SET_PREFERENCES, PREFERENCES] {
+            assert_eq!(
+                mobile_request(&mut docs, &mut fs, &session, opcode, words, &mut page),
+                Err(Status::AccessDenied)
+            );
+        }
+        words[4] = u64::from(session.mobile_user().unwrap().epoch);
+        assert_eq!(
+            mobile_request(&mut docs, &mut fs, &session, SAVE_DRAFT, words, &mut page),
+            Err(Status::Invalid)
+        );
+        assert_eq!(fs.read(draft), Err(Error::NotFound));
+        assert_eq!(
+            fs.read("/home/micro/Documents/note-1.txt"),
+            Err(Error::NotFound)
+        );
+    }
+
+    #[test]
+    fn mobile_draft_flush_failure_preserves_previous_commit_and_clear_can_retry() {
+        let (disk, mut fs, session) = mobile_fixture();
+        let epoch = u64::from(session.mobile_user().unwrap().epoch);
+        let mut docs = mobile::Documents::default();
+        let mut page = [0; PAGE];
+        let words = [1, 3, 0, 3, epoch, 3];
+        let draft = "/home/micro/.mobile-draft";
+        page[..3].copy_from_slice(b"old");
+        mobile_request(&mut docs, &mut fs, &session, SAVE_DRAFT, words, &mut page).unwrap();
+        page[..3].copy_from_slice(b"new");
+        disk.fail_flush_at.set(1);
+        assert_eq!(
+            mobile_request(&mut docs, &mut fs, &session, SAVE_DRAFT, words, &mut page),
+            Err(Status::Io)
+        );
+        drop(fs);
+        let mut fs = FileService::mount(disk.clone(), 0).unwrap();
+        assert_eq!(fs.read(draft).unwrap(), b"MSDRAFT1 1 3 3 0\nold");
+        disk.fail_flush_at.set(1);
+        let clear = [0, 0, 0, 0, epoch, 0];
+        assert_eq!(
+            mobile_request(&mut docs, &mut fs, &session, CLEAR_DRAFT, clear, &mut page),
+            Err(Status::Io)
+        );
+        disk.fail_flush_at.set(1);
+        assert_eq!(
+            mobile_request(&mut docs, &mut fs, &session, DRAFT, clear, &mut page),
+            Err(Status::Io)
+        );
+        mobile_request(&mut docs, &mut fs, &session, CLEAR_DRAFT, clear, &mut page).unwrap();
+        drop(fs);
+        assert_eq!(
+            FileService::mount(disk, 0).unwrap().read(draft),
+            Err(Error::NotFound)
+        );
+    }
+
+    #[test]
+    fn mobile_preferences_preserve_v1_and_persist_extended_flags_independently() {
+        let (disk, mut fs, session) = mobile_fixture();
+        let epoch = u64::from(session.mobile_user().unwrap().epoch);
+        let mut docs = mobile::Documents::default();
+        let mut page = [0; PAGE];
+        let path = "/home/micro/.mobile-settings";
+        let first = [0, 0, 0, 0, epoch, 0];
+        assert_eq!(
+            mobile_request(&mut docs, &mut fs, &session, PREFERENCES, first, &mut page).unwrap()[0],
+            1
+        );
+        for (bits, expected) in [
+            (6, "MSPREF1 0 1 1\n"),
+            (8, "MSPREF2 0 0 0 1 0 0\n"),
+            (16, "MSPREF2 0 0 0 0 1 0\n"),
+            (32, "MSPREF2 0 0 0 0 0 1\n"),
+            (63, "MSPREF2 1 1 1 1 1 1\n"),
+            (1, "MSPREF1 1 0 0\n"),
+        ] {
+            mobile_request(
+                &mut docs,
+                &mut fs,
+                &session,
+                SET_PREFERENCES,
+                [bits, 0, 0, 0, epoch, 0],
+                &mut page,
+            )
+            .unwrap();
+            fs = FileService::mount(disk.clone(), 0).unwrap();
+            assert_eq!(fs.read(path).unwrap(), expected.as_bytes());
+            assert_eq!(
+                mobile_request(&mut docs, &mut fs, &session, PREFERENCES, first, &mut page)
+                    .unwrap()[0],
+                bits
+            );
+        }
+        fs.write(path, b"MSPREF2 1 1 1\n").unwrap();
+        assert_eq!(
+            mobile_request(&mut docs, &mut fs, &session, PREFERENCES, first, &mut page),
+            Err(Status::Corrupt)
+        );
     }
 
     #[test]

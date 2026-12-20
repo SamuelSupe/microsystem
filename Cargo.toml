@@ -9,6 +9,7 @@ members = [
     "crates/mica",
     "crates/mfs1",
     "crates/mfsctl",
+    "crates/msapp",
     "crates/sql",
     "crates/user-rt",
     "services/block",

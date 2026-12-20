@@ -7,6 +7,9 @@ pub const MAX_USERS: usize = 8;
 pub const MAX_KEYS: usize = 4;
 pub const MAX_CREDENTIALS: usize = 32;
 pub const GUEST_UID: u32 = 65534;
+pub const MOBILE_UID: u32 = 1000;
+pub const MOBILE_HOME: &str = "/home/micro";
+pub const MOBILE_DOCUMENTS: &str = "/home/micro/Documents";
 pub const SNAPSHOT_MAGIC: u64 = u64::from_le_bytes(*b"MICROID1");
 pub const ENABLED: u32 = 1;
 pub const ADMIN: u32 = 0;
@@ -194,7 +197,7 @@ impl Snapshot {
     pub fn defaults(micro_key: [u8; 32]) -> Self {
         let mut snapshot = Self::EMPTY;
         snapshot.users[0] = user(0, "root", "/", ADMIN).unwrap();
-        snapshot.users[1] = user(1000, "micro", "/home/micro", OPERATOR).unwrap();
+        snapshot.users[1] = user(MOBILE_UID, "micro", MOBILE_HOME, OPERATOR).unwrap();
         snapshot.users[1].keys[0] = micro_key;
         snapshot.users[1].key_count = 1;
         snapshot.users[2] = user(GUEST_UID, "guest", "/home/guest", READER).unwrap();
@@ -211,6 +214,22 @@ impl Snapshot {
         self.users
             .iter()
             .find(|user| user.uid == uid && user.name[0] != 0)
+    }
+
+    /// The development handset has a single local operator. A UID alone is
+    /// insufficient after account changes, logout or a damaged account store.
+    pub fn mobile_user(&self) -> Result<&User, Status> {
+        self.uid(MOBILE_UID)
+            .filter(|user| {
+                self.initialized == 1
+                    && self.desktop_uid == MOBILE_UID
+                    && self.core_uids[6] == MOBILE_UID
+                    && user.enabled()
+                    && user.role == OPERATOR
+                    && user.name() == "micro"
+                    && user.home() == MOBILE_HOME
+            })
+            .ok_or(Status::AccessDenied)
     }
     pub fn add_user(&mut self, name: &str, role: u32) -> Result<u32, Status> {
         if !valid_name(name) || role > READER {
@@ -488,6 +507,23 @@ fn user(uid: u32, name: &str, home: &str, role: u32) -> Result<User, Status> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mobile_session_requires_an_active_operator_and_matching_window_service() {
+        let mut state = Snapshot::defaults([1; 32]);
+        assert_eq!(state.mobile_user(), Err(Status::AccessDenied));
+        state.desktop_uid = MOBILE_UID;
+        state.core_uids[6] = MOBILE_UID;
+        assert_eq!(state.mobile_user().unwrap().uid, MOBILE_UID);
+        state.core_uids[6] = GUEST_UID;
+        assert_eq!(state.mobile_user(), Err(Status::AccessDenied));
+        state.core_uids[6] = MOBILE_UID;
+        state.set_enabled(MOBILE_UID, false).unwrap();
+        assert_eq!(state.mobile_user(), Err(Status::AccessDenied));
+        state.set_enabled(MOBILE_UID, true).unwrap();
+        state.set_role(MOBILE_UID, ADMIN).unwrap();
+        assert_eq!(state.mobile_user(), Err(Status::AccessDenied));
+    }
     #[test]
     fn credentials_are_bound_to_peer_expiry_and_user_epoch() {
         let mut snapshot = Snapshot::defaults([1; 32]);

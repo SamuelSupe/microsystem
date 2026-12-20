@@ -1,0 +1,21 @@
+-- SDK 1. All file access and user consent stay with the system picker.
+local __mica_require = require
+local __mobile_run = function(title, handler)
+    local window, err = _gui_window {title = title, x = 0, y = 32, width = 360, height = 744}
+    if not window then error(err.message) end
+    local current = ""
+    while true do
+        local action, input = _gui_app_next(window)
+        if action == "close" then
+            _gui_close(window)
+            return
+        end
+        local data, view = handler(action, input, current)
+        local accepted = _gui_app_reply(window, data, view)
+        if accepted and action ~= "export" then current = data end
+    end
+end
+function require(name)
+    if name == "mobile" then return {run = __mobile_run} end
+    return __mica_require(name)
+end

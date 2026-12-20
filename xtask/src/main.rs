@@ -7,6 +7,8 @@ use std::process::{Command, ExitCode};
 use base64::Engine;
 use sha2::{Digest, Sha256};
 
+mod msapp;
+
 #[derive(Clone, Copy)]
 enum Architecture {
     Aarch64,
@@ -63,9 +65,10 @@ fn main() -> ExitCode {
         "qemu" => Architecture::from_env().and_then(run_qemu),
         "test" => test(),
         "fsck" => fsck(),
+        "msapp" => msapp::command(&env::args().skip(2).collect::<Vec<_>>()),
         _ => {
             eprintln!(
-                "usage: ARCH=aarch64|riscv64|x86_64 cargo run -p xtask -- <build|run|qemu|gui|test|fsck>"
+                "usage: ARCH=aarch64|riscv64|x86_64 cargo run -p xtask -- <build|run|qemu|gui|test|fsck|msapp>"
             );
             Ok(())
         }
@@ -80,6 +83,9 @@ fn main() -> ExitCode {
 }
 
 fn build(arch: Architecture) -> Result<(), String> {
+    if microsystem_abi::gui::MOBILE && !matches!(arch, Architecture::Aarch64) {
+        return Err("mobile currently requires ARCH=aarch64".into());
+    }
     fs::create_dir_all("build").map_err(|e| e.to_string())?;
     ensure_ssh_material()?;
     let ca_bundle_hash = build_ca_bundle()?;
@@ -176,6 +182,9 @@ fn build(arch: Architecture) -> Result<(), String> {
             directory,
         ]))?;
     }
+    if microsystem_abi::gui::MOBILE {
+        msapp::seed(&disk)?;
+    }
     let input_files = Command::new(host_binary("mfsctl")).args([
         "ls", disk.to_str().ok_or("invalid disk path")?, "/.system/input",
     ]).output().map_err(|error| error.to_string())?;
@@ -205,7 +214,7 @@ fn build(arch: Architecture) -> Result<(), String> {
         "desktop-probe",
         "browser",
         "editor",
-    ] {
+    ].into_iter().chain(microsystem_abi::gui::MOBILE.then_some(["mobile-notes", "mobile-files"]).into_iter().flatten()) {
         let source = format!("assets/mica/{example}.mica");
         let destination = format!("/.system/examples/mica/{example}.mica");
         run(Command::new(host_binary("mfsctl")).args([
@@ -545,12 +554,20 @@ fn create_bootfs(arch: Architecture) -> Result<(), String> {
             &image,
         );
     }
+    use microsystem_abi::service;
+    let mobile_manifest = service::MOBILE_SLOTS
+        .map(|slot| format!("{}\n", service::NAMES[slot]))
+        .concat();
     append_newc(
         &mut archive,
         100,
         "etc/services",
         0o100644,
-        b"init\ndevmgr\nconsole\nblock\nmfs\ndb\nshell\nnetd\nsshd\nwindowd\nterminal\nfiles\nmonitor\n",
+        if microsystem_abi::gui::MOBILE {
+            mobile_manifest.as_bytes()
+        } else {
+            b"init\ndevmgr\nconsole\nblock\nmfs\ndb\nshell\nnetd\nsshd\nwindowd\nterminal\nfiles\nmonitor\n"
+        },
     );
     append_newc(&mut archive, 0, "TRAILER!!!", 0, &[]);
     fs::write("build/bootfs.cpio", &archive).map_err(|error| error.to_string())?;
@@ -609,7 +626,11 @@ fn qemu_command(arch: Architecture, gui: bool) -> Command {
                     "-display",
                     "none",
                     "-vnc",
-                    "0.0.0.0:0",
+                    if microsystem_abi::gui::MOBILE && env::var_os("MICROSYSTEM_CONTAINER").is_none() {
+                        "127.0.0.1:1"
+                    } else {
+                        "0.0.0.0:0"
+                    },
                     "-serial",
                     "stdio",
                     "-monitor",
@@ -788,12 +809,16 @@ fn run_qemu(arch: Architecture) -> Result<(), String> {
 }
 
 fn run_qemu_gui(arch: Architecture) -> Result<(), String> {
-    let port = env::var("GUI_PORT").unwrap_or_else(|_| "5900".into());
+    let port = env::var("GUI_PORT").unwrap_or_else(|_| {
+        if microsystem_abi::gui::MOBILE { "5901" } else { "5900" }.into()
+    });
     let ssh_port = env::var("SSH_PORT").unwrap_or_else(|_| "2222".into());
     eprintln!("MicroSystem GUI: vnc://127.0.0.1:{port}");
-    eprintln!(
-        "MicroSystem SSH: ssh -F /dev/null -T -p {ssh_port} -i build/ssh/id_ed25519 micro@127.0.0.1"
-    );
+    if !microsystem_abi::gui::MOBILE {
+        eprintln!(
+            "MicroSystem SSH: ssh -F /dev/null -T -p {ssh_port} -i build/ssh/id_ed25519 micro@127.0.0.1"
+        );
+    }
     let netdev = network_backend();
     let qmp_socket = Path::new("target/gui-qmp.sock");
     if qmp_socket.exists() {
@@ -862,6 +887,9 @@ fn run_guest(arch: Architecture, command: &mut Command) -> Result<(), String> {
 }
 
 fn network_backend() -> String {
+    if microsystem_abi::gui::MOBILE {
+        return "user,id=net0,restrict=on".into();
+    }
     let bind = if env::var("MICROSYSTEM_CONTAINER").as_deref() == Ok("1") {
         "0.0.0.0"
     } else {

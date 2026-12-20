@@ -1,6 +1,40 @@
 #![no_std]
 
-use microsystem_abi::{ObjectType, Rights};
+use core::sync::atomic::{AtomicU64, Ordering};
+use microsystem_abi::{ObjectType, Rights, gui};
+
+/// Allocation stays tied to a session token across PID reuse and delayed
+/// unregister acknowledgements. A timeout does not free an endpoint.
+#[derive(Default)]
+pub struct GuiSlots([AtomicU64; gui::MAX_DYNAMIC_CLIENTS]);
+
+impl GuiSlots {
+    pub const fn new() -> Self {
+        Self([const { AtomicU64::new(0) }; gui::MAX_DYNAMIC_CLIENTS])
+    }
+
+    pub fn reserve(&self, token: u64) -> Option<usize> {
+        if token == 0 {
+            return None;
+        }
+        self.0.iter().position(|owner| {
+            owner
+                .compare_exchange(0, token, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok()
+        })
+    }
+
+    pub fn owner(&self, index: usize) -> Option<u64> {
+        let token = self.0.get(index)?.load(Ordering::Acquire);
+        (token != 0).then_some(token)
+    }
+
+    pub fn release(&self, index: usize, token: u64) {
+        if let Some(owner) = self.0.get(index) {
+            let _ = owner.compare_exchange(token, 0, Ordering::AcqRel, Ordering::Acquire);
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Criticality {
@@ -120,6 +154,22 @@ pub fn depends_on(task: usize, parent: usize) -> bool {
 mod recovery_tests {
     use super::*;
     use microsystem_abi::service;
+
+    #[test]
+    fn a_stale_gui_close_cannot_release_a_reused_endpoint_at_capacity() {
+        let slots = GuiSlots::new();
+        for index in 0..gui::MAX_DYNAMIC_CLIENTS {
+            assert_eq!(slots.reserve(index as u64 + 1), Some(index));
+        }
+        assert_eq!(slots.reserve(99), None);
+        slots.release(2, 3);
+        assert_eq!(slots.reserve(99), Some(2));
+        slots.release(2, 3);
+        assert_eq!(slots.owner(2), Some(99));
+        assert_eq!(slots.reserve(100), None);
+        slots.release(2, 99);
+        assert_eq!(slots.reserve(100), Some(2));
+    }
 
     #[test]
     fn consumers_wait_for_storage_replay_and_gui_registration_can_break_its_boot_cycle() {

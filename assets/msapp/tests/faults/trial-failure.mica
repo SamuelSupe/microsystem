@@ -1,0 +1,3 @@
+--!mica 1
+--!allow gui.window
+error("intentional trial failure")

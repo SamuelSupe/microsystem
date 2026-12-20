@@ -62,3 +62,39 @@ fsck: build
 
 clean:
 	$(RUN) cargo clean
+
+MOBILE_SCALE ?= 2
+MOBILE_PORT ?= 5901
+MOBILE_RUN = $(DOCKER) run --rm -e MICROSYSTEM_MOBILE=$(MOBILE_SCALE) -e MICROSYSTEM_CONTAINER=1 -e RUSTUP_TOOLCHAIN=1.97.1 -v $(CURDIR):/workspace -w /workspace
+
+.PHONY: build-mobile run-mobile test-mobile test-mobile-interaction test-mobile-platform test-mobile-perf
+build-mobile: image
+	$(MOBILE_RUN) $(IMAGE) scripts/mobile.sh build
+
+run-mobile: image
+	$(MOBILE_RUN) -it -p 127.0.0.1:$(MOBILE_PORT):5900 -e GUI_PORT=$(MOBILE_PORT) $(IMAGE) scripts/mobile.sh run
+
+test-mobile: image
+	$(MOBILE_RUN) $(IMAGE) scripts/mobile.sh test
+
+test-mobile-interaction: image
+	$(MOBILE_RUN) $(IMAGE) scripts/mobile.sh test --interaction-only
+
+test-mobile-platform: image
+	$(MOBILE_RUN) $(IMAGE) scripts/mobile.sh test --platform-only
+
+test-mobile-perf: image
+	$(MOBILE_RUN) $(IMAGE) scripts/mobile.sh test --perf
+
+.PHONY: test-mobile-resources test-mobile-power test-mobile-update test-mobile-soak
+test-mobile-resources: image
+	$(MOBILE_RUN) $(IMAGE) scripts/mobile.sh test --resources-only
+
+test-mobile-power: image
+	$(MOBILE_RUN) $(IMAGE) scripts/mobile.sh test --power-only
+
+test-mobile-update: image
+	$(MOBILE_RUN) $(IMAGE) scripts/mobile.sh test --update-only
+
+test-mobile-soak: image
+	$(MOBILE_RUN) $(IMAGE) scripts/mobile.sh test --soak

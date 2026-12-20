@@ -6,6 +6,8 @@ mod desktop;
 mod display_list;
 mod files;
 mod monitor;
+mod mobile;
+mod mobile_store;
 mod paint;
 mod terminal_view;
 
@@ -22,14 +24,16 @@ use microsystem_gui::{Desktop, WindowState, replace_display_list, validate_comma
 use microsystem_gui::composition;
 
 const FRAMEBUFFER_VA: u64 = 0x0080_0000;
-const FRAMEBUFFER_PAGES: u32 = gui::WIDTH * gui::HEIGHT * 4 / 4096;
-const DISPLAY_LIST_VA: u64 = 0x00b0_0000;
+const FRAMEBUFFER_PAGES: u32 = gui::FRAMEBUFFER_PAGES;
+const DISPLAY_LIST_VA: u64 = FRAMEBUFFER_VA + FRAMEBUFFER_PAGES as u64 * 4096;
 const DISPLAY_LIST_ARENA_BYTES: usize =
     gui::MAX_DYNAMIC_CLIENTS * gui::MAX_CLIENT_WINDOWS * gui::COMMAND_BYTES;
 const DISPLAY_LIST_PAGES: u32 =
     ((DISPLAY_LIST_ARENA_BYTES + gui::COMMAND_BYTES + composition::DICTIONARY_BYTES) / 4096) as u32;
 const DISPLAY_LIST_STAGING_VA: u64 = DISPLAY_LIST_VA + DISPLAY_LIST_ARENA_BYTES as u64;
-const DYNAMIC_SHARED_VA: u64 = 0x00e0_0000;
+const DYNAMIC_SHARED_VA: u64 = if gui::MOBILE { 0x0100_0000 } else { 0x00e0_0000 };
+const _: () = assert!(DISPLAY_LIST_VA + DISPLAY_LIST_PAGES as u64 * 4096 <= DYNAMIC_SHARED_VA);
+const _: () = assert!(DYNAMIC_SHARED_VA + gui::MAX_DYNAMIC_CLIENTS as u64 * DYNAMIC_SHARED_STRIDE <= 0x0280_0000);
 const DYNAMIC_SHARED_STRIDE: u64 = 0x0002_0000;
 const FILESYSTEM_SHARED_VA: u64 = 0x005e_0000;
 const TERMINAL_SHARED_VA: u64 = 0x0061_0000;
@@ -135,7 +139,7 @@ impl DynamicClient {
     }
 }
 
-static DESKTOP_LAUNCH_DEADLINES: [AtomicU64; 2] = [const { AtomicU64::new(0) }; 2];
+static DESKTOP_LAUNCH_DEADLINES: [AtomicU64; 4] = [const { AtomicU64::new(0) }; 4];
 
 #[derive(Clone, Copy)]
 struct CachedGlyph {
@@ -161,16 +165,20 @@ struct FontCache {
 }
 
 impl FontCache {
-    fn load() -> Self {
-        let mut cache = Self {
+    fn empty() -> Self {
+        Self {
             available: false,
             next_way: [0; GLYPH_CACHE_SETS],
             entries: [CachedGlyph::EMPTY; GLYPH_CACHE_SIZE],
-        };
+        }
+    }
+
+    fn load() -> Self {
+        let mut cache = Self::empty();
         let mut header = [0u8; 16];
         let deadline = microsystem_user_rt::clock_now()
             .unwrap_or(0)
-            .saturating_add(120_000_000_000);
+            .saturating_add(if gui::MOBILE { 1_000_000_000 } else { 120_000_000_000 });
         let loaded = loop {
             if read_font_range(0, &mut header).is_ok() {
                 break true;
@@ -340,6 +348,9 @@ pub extern "C" fn _start() -> ! {
     let display_staging = unsafe {
         core::slice::from_raw_parts_mut(DISPLAY_LIST_STAGING_VA as *mut u8, gui::COMMAND_BYTES)
     };
+    if gui::MOBILE {
+        mobile::run(region, framebuffer, display_lists, display_staging);
+    }
     let mut desktop = Desktop::new();
     let mut dynamic_clients = [DynamicClient::EMPTY; gui::MAX_DYNAMIC_CLIENTS];
     let mut terminal = TerminalView::new();
@@ -450,6 +461,7 @@ pub extern "C" fn _start() -> ! {
                 display_staging,
                 &mut clipboard,
                 &mut dirty,
+                None,
             )
             .unwrap_or_else(|_| microsystem_user_rt::exit(11));
         }
@@ -1029,6 +1041,7 @@ fn service_dynamic_client(
     display_staging: &mut [u8],
     clipboard: &mut Clipboard,
     dirty: &mut DirtyRegions,
+    mobile_shell: Option<&mut mobile::Shell>,
 ) -> Result<bool, Status> {
     if !clients[index].active {
         return Ok(false);
@@ -1047,10 +1060,21 @@ fn service_dynamic_client(
         .then(|| capture_desktop_visual(desktop));
     let status = if request.protocol != protocol::GUI {
         Status::Invalid
+    } else if gui::MOBILE && (microsystem_user_rt::ipc_peer() != Ok(clients[index].pid)
+        || !matches!(gui::Application::from_u64(clients[index].application as u64),
+            Some(gui::Application::Editor | gui::Application::Reader | gui::Application::Capture | gui::Application::Review))
+        || !matches!(request.opcode, value if value == gui::Operation::MobileNote as u16
+            || value == gui::Operation::CreateWindow as u16
+            || value == gui::Operation::WindowAction as u16 && request.words[0] == gui::WindowAction::Close as u64)) {
+        Status::AccessDenied
     } else {
         match request.opcode {
+            value if value == gui::Operation::MobileNote as u16 => {
+                mobile_shell.map_or(Status::NotSupported, |s| s.receive(index, &clients[index], &request))
+            }
             value if value == gui::Operation::CreateWindow as u16 => {
-                if clients[index].layers.iter().all(|layer| layer.window != 0) {
+                if (gui::MOBILE && clients[index].layers[0].window != 0)
+                    || clients[index].layers.iter().all(|layer| layer.window != 0) {
                     Status::Busy
                 } else {
                     let header = dynamic_present_header(index);
@@ -1086,8 +1110,8 @@ fn service_dynamic_client(
                                 };
                                 clear_close_request(index);
                                 reply.words[0] = window as u64;
-                                reply.words[1] = gui::WIDTH as u64;
-                                reply.words[2] = gui::HEIGHT as u64;
+                                reply.words[1] = gui::LOGICAL_WIDTH as u64;
+                                reply.words[2] = gui::LOGICAL_HEIGHT as u64;
                                 push_configure(window, desktop, clients);
                                 push_focus_change(previous_focus, desktop, clients);
                                 push_expose(window, desktop, clients);
@@ -1635,7 +1659,8 @@ fn activate_application(
         gui::Application::Terminal => Some(1),
         gui::Application::Files => Some(2),
         gui::Application::Monitor => Some(3),
-        gui::Application::Reader | gui::Application::Editor => None,
+        gui::Application::Reader | gui::Application::Editor
+        | gui::Application::Capture | gui::Application::Review => None,
     };
     let dynamic_active = clients
         .iter()
@@ -1663,6 +1688,7 @@ fn activate_application(
     if !matches!(
         application,
         gui::Application::Reader | gui::Application::Editor
+        | gui::Application::Capture | gui::Application::Review
     ) {
         return false;
     }
@@ -1704,6 +1730,8 @@ fn desktop_launch_index(application: gui::Application) -> Option<usize> {
     match application {
         gui::Application::Reader => Some(0),
         gui::Application::Editor => Some(1),
+        gui::Application::Capture if gui::MOBILE => Some(2),
+        gui::Application::Review if gui::MOBILE => Some(3),
         _ => None,
     }
 }

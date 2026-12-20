@@ -682,6 +682,159 @@ fn service_gui_prelude_compiles_editor_asset_and_preserves_file_contract() {
     assert!(!editor_chunk.code.is_empty());
 }
 
+type MobileEvent = (&'static str, Value, Option<(i64, i64)>);
+
+fn mobile_session(
+    script: &str,
+    events: impl IntoIterator<Item = MobileEvent>,
+) -> Vec<(String, i64, i64)> {
+    struct NoteHost {
+        events: std::collections::VecDeque<MobileEvent>,
+        replies: Vec<(String, i64, i64)>,
+        closed: bool,
+    }
+
+    impl Host for NoteHost {
+        fn call(&mut self, name: &str, args: &[Value]) -> Result<Vec<Value>, ErrorValue> {
+            match name {
+                "_gui_window" => Ok(vec![Value::Table(vec![(
+                    Value::String("_window".into()),
+                    Value::Integer(1),
+                )])]),
+                "_gui_mobile_next" => {
+                    let (action, value, selection) =
+                        self.events.pop_front().expect("unexpected edit");
+                    let mut args = vec![Value::String(action.into()), value];
+                    if let Some((first, last)) = selection {
+                        args.extend([Value::Integer(first), Value::Integer(last)]);
+                    }
+                    Ok(args)
+                }
+                "_gui_mobile_reply" => {
+                    let [
+                        _,
+                        Value::String(text),
+                        Value::Integer(caret),
+                        Value::Integer(status),
+                    ] = args
+                    else {
+                        panic!("invalid editor reply");
+                    };
+                    self.replies.push((text.clone(), *caret, *status));
+                    Ok(Vec::new())
+                }
+                "_gui_close" => {
+                    self.closed = true;
+                    Ok(Vec::new())
+                }
+                _ => stdlib::call(name, args).expect("unexpected host operation"),
+            }
+        }
+
+        fn now_ns(&mut self) -> u64 {
+            0
+        }
+    }
+
+    let mut host = NoteHost {
+        events: events.into_iter().collect(),
+        replies: Vec::new(),
+        closed: false,
+    };
+    let chunk = compile_with_prelude(gui_prelude(), script).unwrap();
+    Vm::new(&chunk, &mut host).run().unwrap();
+    assert!(host.closed && host.events.is_empty());
+    host.replies
+}
+
+#[test]
+fn mobile_notes_edits_scalars_and_preserves_rejected_drafts() {
+    let full = "界".repeat(5461) + "A";
+    let lines = "\n".repeat(31);
+    let replies = mobile_session(
+        include_str!("../../../assets/mica/mobile-notes.mica"),
+        [
+            ("load", Value::String("现A".into()), None),
+            ("left", Value::Nil, None),
+            ("insert", Value::String("场📝".into()), None),
+            ("backspace", Value::Nil, None),
+            ("insert", Value::String("\n".into()), None),
+            ("seek", Value::Integer(0), None),
+            ("backspace", Value::Nil, None),
+            ("right", Value::Nil, None),
+            ("invalid", Value::Nil, None),
+            ("load", Value::String(full.clone()), None),
+            ("insert", Value::String("B".into()), None),
+            ("load", Value::String(lines.clone()), None),
+            ("insert", Value::String("\n".into()), None),
+            ("close", Value::Nil, None),
+        ],
+    );
+    assert_eq!(
+        replies,
+        [
+            ("现A".into(), 2, 0),
+            ("现A".into(), 1, 0),
+            ("现场📝A".into(), 3, 0),
+            ("现场A".into(), 2, 0),
+            ("现场\nA".into(), 3, 0),
+            ("现场\nA".into(), 0, 0),
+            ("现场\nA".into(), 0, 0),
+            ("现场\nA".into(), 1, 0),
+            ("现场\nA".into(), 1, 3),
+            (full.clone(), 5462, 0),
+            (full, 5462, 1),
+            (lines.clone(), 31, 0),
+            (lines, 31, 2),
+        ]
+    );
+}
+
+#[test]
+fn mobile_selection_replaces_or_removes_complete_scalars() {
+    let replies = mobile_session(
+        include_str!("../../../assets/mica/mobile-notes.mica"),
+        [
+            ("load", Value::String("A📝文B".into()), None),
+            ("insert", Value::String("改".into()), Some((1, 3))),
+            ("backspace", Value::Nil, Some((0, 2))),
+            ("close", Value::Nil, None),
+        ],
+    );
+    assert_eq!(
+        replies,
+        [
+            ("A📝文B".into(), 4, 0),
+            ("A改B".into(), 2, 0),
+            ("B".into(), 0, 0)
+        ]
+    );
+}
+
+#[test]
+fn mobile_reader_rejects_mutations_and_oversized_snapshots() {
+    let replies = mobile_session(
+        include_str!("../../../assets/mica/mobile-files.mica"),
+        [
+            ("load", Value::String("只读".into()), None),
+            ("seek", Value::Integer(1), None),
+            ("insert", Value::String("x".into()), None),
+            ("backspace", Value::Nil, None),
+            ("load", Value::String("a".repeat(4097)), None),
+            ("right", Value::Nil, None),
+            ("close", Value::Nil, None),
+        ],
+    );
+    assert_eq!(
+        replies,
+        [(0, 0), (1, 0), (1, 3), (1, 3), (1, 3), (2, 0)].map(|(pos, status)| (
+            "只读".into(),
+            pos,
+            status
+        ))
+    );
+}
+
 #[test]
 fn json_round_trips_and_rejects_duplicate_or_deep_objects() {
     let value = json::decode(r#"{"name":"mica","items":[1,true,null]}"#).expect("JSON decodes");

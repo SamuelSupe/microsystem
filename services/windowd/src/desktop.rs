@@ -501,8 +501,8 @@ fn app_icon(c: &mut Canvas, x: i32, y: i32, app: Application) {
         Application::Terminal => (0x334969, 0x0a1930),
         Application::Files => (0x66c7ff, 0x2576ed),
         Application::Monitor => (0x25bdaa, 0x087670),
-        Application::Reader => (0x9580f7, 0x5843c9),
-        Application::Editor => (0xffad62, 0xe4604d),
+        Application::Reader | Application::Review => (0x9580f7, 0x5843c9),
+        Application::Editor | Application::Capture => (0xffad62, 0xe4604d),
     };
     c.gradient(tile, 12, colors.0, colors.1);
     match app {
@@ -540,7 +540,7 @@ fn app_icon(c: &mut Canvas, x: i32, y: i32, app: Application) {
                 );
             }
         }
-        Application::Reader => {
+        Application::Reader | Application::Review => {
             c.round(rect(x + 8, y + 9, 30, 29), 5, 0x4637ac);
             c.round(rect(x + 8, y + 10, 14, 24), 3, WHITE);
             c.round(rect(x + 24, y + 10, 14, 24), 3, 0xe5ddff);
@@ -549,7 +549,7 @@ fn app_icon(c: &mut Canvas, x: i32, y: i32, app: Application) {
                 c.fill(rect(x + 27, y + y1, 8, 1), 0x9683db);
             }
         }
-        Application::Editor => {
+        Application::Editor | Application::Capture => {
             c.round(rect(x + 10, y + 8, 24, 31), 4, 0xfff5e7);
             for w in [14, 12, 9].into_iter().enumerate() {
                 c.fill(rect(x + 15, y + 14 + w.0 as i32 * 5, w.1, 2), 0xefad7a);

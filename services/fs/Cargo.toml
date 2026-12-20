@@ -10,6 +10,7 @@ build = "../user-build.rs"
 mfs1 = { path = "../../crates/mfs1", default-features = false }
 microsystem-abi = { path = "../../crates/abi" }
 microsystem-identity = { path = "../../crates/identity" }
+microsystem-msapp = { path = "../../crates/msapp" }
 microsystem-block = { path = "../block" }
 microsystem-user-rt = { path = "../../crates/user-rt", optional = true, features = ["large-heap"] }
 

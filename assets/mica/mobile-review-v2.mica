@@ -1,0 +1,24 @@
+--!mica 1
+--!allow gui.window
+
+local mobile = require("mobile")
+local string = require("string")
+
+mobile.run("校阅", function(action, input, current)
+    local body = ""
+    if action == "start" then
+        if input == "" then return "", "选择便签，统计字数并预览内容" end
+        if not string.starts_with(input, "B1\n") and not string.starts_with(input, "B2\n") then
+            return nil, "无法识别校阅记录"
+        end
+        body = string.sub(input, 4)
+    elseif action == "import" then
+        body = tostring(string.len(input)) + " 字 · " + string.sub(input, 1, 480)
+    elseif action == "export" and current ~= "" then
+        body = string.sub(current, 4)
+        return "已复核 · " + body, string.sub(body, 1, 96)
+    else
+        return nil, "请先导入便签"
+    end
+    return "B2\n" + body, string.sub(body, 1, 96)
+end)

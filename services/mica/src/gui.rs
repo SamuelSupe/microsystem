@@ -5,6 +5,8 @@ use alloc::vec::Vec;
 use microsystem_abi::{CapHandle, Message, Rights, Status, boot_cap, gui, protocol, script};
 use microsystem_mica::{ErrorValue, Value};
 
+mod mobile;
+
 const MAX_WIDGETS: usize = 256;
 const MAX_CHILDREN: usize = 32;
 const DEFAULT_WIDTH: u32 = 420;
@@ -278,6 +280,8 @@ pub struct GuiHost {
     notification: CapHandle,
     command_base: *mut u8,
     event_base: *mut u8,
+    note_sequence: Option<u32>,
+    managed: bool,
     current: WindowContext,
     windows: Vec<WindowContext>,
     next_widget: u32,
@@ -285,7 +289,7 @@ pub struct GuiHost {
 }
 
 impl GuiHost {
-    pub fn new(notification: CapHandle) -> Result<Self, Status> {
+    pub fn new(notification: CapHandle, managed: bool) -> Result<Self, Status> {
         microsystem_user_rt::frame_map(
             boot_cap::SCRIPT_GUI_COMMANDS,
             script::GUI_COMMAND_VA,
@@ -307,6 +311,8 @@ impl GuiHost {
             notification,
             command_base: script::GUI_COMMAND_VA as *mut u8,
             event_base: script::GUI_EVENT_VA as *mut u8,
+            note_sequence: None,
+            managed,
             current: WindowContext::EMPTY,
             windows: Vec::new(),
             next_widget: 1,
@@ -315,6 +321,9 @@ impl GuiHost {
     }
 
     pub fn call(&mut self, name: &str, arguments: &[Value]) -> Result<Vec<Value>, ErrorValue> {
+        if gui::MOBILE {
+            return self.mobile_call(name, arguments);
+        }
         match name {
             "_gui_window" => self.create_window(arguments),
             "_gui_widget" => self.create_widget(arguments),
@@ -379,7 +388,7 @@ impl GuiHost {
             .ok_or_else(|| ErrorValue::new("argument", "window options are required"))?;
         let width = table_u32(spec, "width")
             .unwrap_or(DEFAULT_WIDTH)
-            .clamp(180, gui::WIDTH);
+            .clamp(180, gui::WORK_AREA.width);
         let height = table_u32(spec, "height")
             .unwrap_or(DEFAULT_HEIGHT)
             .clamp(120, gui::WORK_AREA.height);
@@ -564,9 +573,14 @@ impl GuiHost {
 
     fn next_event(&mut self) -> Result<Vec<Value>, ErrorValue> {
         self.present_dirty_windows()?;
+        let event = self.wait_event()?;
+        self.dispatch(event)
+    }
+
+    fn wait_event(&mut self) -> Result<gui::Event, ErrorValue> {
         loop {
             if let Some(event) = self.pop_event()? {
-                return self.dispatch(event);
+                return Ok(event);
             }
             match microsystem_user_rt::notification_wait_masked(
                 self.notification,
@@ -596,11 +610,16 @@ impl GuiHost {
             .current
             .root
             .ok_or_else(|| ErrorValue::new("state", "window root is not set"))?;
+        let (frame_width, frame_height) = if gui::MOBILE {
+            (0, 0)
+        } else {
+            (4, gui::TITLE_HEIGHT + 2)
+        };
         let content = gui::Rect {
             x: 0,
             y: 0,
-            width: self.current.width.saturating_sub(4),
-            height: self.current.height.saturating_sub(gui::TITLE_HEIGHT + 2),
+            width: self.current.width.saturating_sub(frame_width),
+            height: self.current.height.saturating_sub(frame_height),
         };
         self.layout(root, content)?;
         let mut bytes = Vec::new();
@@ -663,7 +682,7 @@ impl GuiHost {
         let mut request = Message::new(protocol::GUI, gui::Operation::QueryGeometry as u16);
         request.words[0] = self.current.id as u64;
         let reply = self.call_endpoint("gui.query_geometry", &request)?;
-        self.current.width = (reply.words[2] as u32).clamp(180, gui::WIDTH);
+        self.current.width = (reply.words[2] as u32).clamp(180, gui::WORK_AREA.width);
         self.current.height = (reply.words[3] as u32).clamp(120, gui::WORK_AREA.height);
         Ok(())
     }
@@ -692,7 +711,7 @@ impl GuiHost {
                 kind = "close";
             }
             value if value == gui::EventKind::Configure as u16 => {
-                let next_width = event.words[2].clamp(180, gui::WIDTH);
+                let next_width = event.words[2].clamp(180, gui::WORK_AREA.width);
                 let next_height = event.words[3].clamp(120, gui::WORK_AREA.height);
                 if next_width != self.current.width || next_height != self.current.height {
                     self.current.width = next_width;
@@ -1540,8 +1559,8 @@ fn parse_canvas_commands(spec: &Value) -> Result<Vec<CanvasCommand>, ErrorValue>
             || rect.y < 0
             || rect.width == 0
             || rect.height == 0
-            || rect.width > gui::WIDTH
-            || rect.height > gui::HEIGHT
+            || rect.width > gui::LOGICAL_WIDTH
+            || rect.height > gui::LOGICAL_HEIGHT
         {
             return Err(ErrorValue::new("argument", "invalid canvas rectangle"));
         }

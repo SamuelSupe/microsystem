@@ -19,6 +19,11 @@ use microsystem_kernel::capability::{Capability, CapabilityTable, MAX_CAPABILITI
 use microsystem_kernel::elf::{ElfImage, USER_MIN};
 use microsystem_kernel::ipc::{EndpointQueue, ReplySlot};
 use microsystem_kernel::memory::frame_runs;
+use microsystem_kernel::thread::ThreadState;
+
+#[path = "mobile_task.rs"]
+mod mobile_task;
+pub use mobile_task::handle_mobile_task;
 
 #[path = "virtual_memory.rs"]
 mod virtual_memory;
@@ -132,7 +137,8 @@ const FRAME_REGION_COUNT: usize = 32;
 const FRAME_REGION_MAX_PAGES: usize = 2048;
 const GUI_MEMORY_POOL_OBJECT: u32 = 52;
 const GUI_MEMORY_POOL_NODE: u32 = 18;
-const GUI_MEMORY_POOL_QUOTA: usize = 1536;
+pub(crate) const GUI_MEMORY_POOL_QUOTA: usize =
+    if microsystem_abi::gui::MOBILE { 1792 } else { 1536 };
 const SCRIPT_MEMORY_POOL_OBJECT: u32 = 53;
 const SCRIPT_MEMORY_POOL_NODE: u32 = 28;
 const SCRIPT_MEMORY_POOL_QUOTA: usize = 264;
@@ -267,9 +273,25 @@ struct State {
     applications: [ApplicationSlot; APPLICATION_COUNT],
 }
 
+impl State {
+    fn wake(&mut self, task: usize) {
+        self.threads[task] = ThreadState::Runnable;
+        if let Some(slot) = task
+            .checked_sub(APPLICATION_START)
+            .and_then(|i| self.applications.get_mut(i))
+        {
+            slot.wakeups = slot.wakeups.saturating_add(1);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 struct ApplicationSlot {
     program: u64,
+    gui_token: u64,
+    freeze_requested: bool,
+    dispatches: u64,
+    wakeups: u64,
     profile: u16,
     exit_status: i64,
     cpu_mask: u32,
@@ -282,6 +304,10 @@ struct ApplicationSlot {
 impl ApplicationSlot {
     const EMPTY: Self = Self {
         program: 0,
+        gui_token: 0,
+        freeze_requested: false,
+        dispatches: 0,
+        wakeups: 0,
         profile: microsystem_abi::THREAD_PROFILE_APPLICATION,
         exit_status: 0,
         cpu_mask: 0,
@@ -297,43 +323,6 @@ struct ResourceCleanup {
     frames: u32,
     pools: u32,
     mappings: u32,
-}
-
-#[derive(Clone, Copy)]
-enum ThreadState {
-    Runnable,
-    Running {
-        cpu: usize,
-    },
-    Exited,
-    Sending {
-        endpoint: usize,
-        reply_buffer: u64,
-        deadline: u64,
-    },
-    Receiving {
-        endpoint: usize,
-        buffer: u64,
-        deadline: u64,
-    },
-    WaitingReply {
-        server: usize,
-        reply_buffer: u64,
-        deadline: u64,
-    },
-    WaitingNotification {
-        object: u32,
-        mask: u64,
-        deadline: u64,
-    },
-    Sleeping {
-        deadline: u64,
-        wake_on_ipc: bool,
-    },
-    Terminating {
-        cpu: usize,
-        status: i64,
-    },
 }
 
 // A synchronous sender is parked until delivery or cancellation. Keep just
@@ -398,7 +387,11 @@ static IPC_CALLS: AtomicU64 = AtomicU64::new(0);
 static GUI_PRESENT_REPORTED: AtomicBool = AtomicBool::new(false);
 static GUI_PARTIAL_PRESENT_REPORTED: AtomicBool = AtomicBool::new(false);
 const SERIAL_SERVICE_MASK: u32 = ((1u32 << 6) - 1) | (1u32 << SSHD_TASK) | (1u32 << NETD_TASK);
-static EXPECTED_SERVICE_MASK: AtomicU32 = AtomicU32::new(SERIAL_SERVICE_MASK);
+static EXPECTED_SERVICE_MASK: AtomicU32 = AtomicU32::new(if microsystem_abi::gui::MOBILE {
+    microsystem_abi::service::MOBILE_MASK
+} else {
+    SERIAL_SERVICE_MASK
+});
 static DMA_AUTHORIZED: AtomicU32 = AtomicU32::new(0);
 static DMA_FRAME_OBJECTS: [AtomicU32; 128] = [const { AtomicU32::new(0) }; 128];
 static RUNTIME_FRAME_PHYSICAL: [AtomicU64; RUNTIME_FRAME_COUNT] =
@@ -480,7 +473,9 @@ fn set_running(state: &mut State, cpu: usize, task: usize) {
     if let Some(index) = task.checked_sub(APPLICATION_START)
         && index < APPLICATION_COUNT
     {
-        state.applications[index].cpu_mask |= 1 << cpu;
+        let application = &mut state.applications[index];
+        application.cpu_mask |= 1 << cpu;
+        application.dispatches = application.dispatches.saturating_add(1);
     }
     if !is_idle_task(task) {
         CPU_NON_IDLE_RUNS[cpu].fetch_add(1, Ordering::Relaxed);
@@ -1290,6 +1285,7 @@ pub fn handle_system_stats(frame: &mut ExceptionFrame, syscall: u64) -> Option<u
         match thread {
             ThreadState::Runnable | ThreadState::Running { .. } => runnable += 1,
             ThreadState::Sending { .. }
+            | ThreadState::Frozen(_)
             | ThreadState::Receiving { .. }
             | ThreadState::WaitingReply { .. }
             | ThreadState::WaitingNotification { .. }
@@ -1327,7 +1323,10 @@ pub fn handle_system_stats(frame: &mut ExceptionFrame, syscall: u64) -> Option<u
 }
 
 pub fn handle_gui_present(frame: &mut ExceptionFrame, syscall: u64) -> Option<u64> {
-    if !active_on_current_cpu() || syscall != 25 {
+    use microsystem_abi::{Syscall, gui};
+
+    let rotate = syscall == Syscall::GuiRotate as u64;
+    if !active_on_current_cpu() || (!rotate && syscall != Syscall::GuiPresent as u64) {
         return None;
     }
     let _guard = lock_state();
@@ -1349,53 +1348,49 @@ pub fn handle_gui_present(frame: &mut ExceptionFrame, syscall: u64) -> Option<u6
         frame.registers[0] = Status::BadCapability as i64 as u64;
         return Some(0);
     };
-    const FRAMEBUFFER_PAGES: usize = 1024 * 768 * 4 / 4096;
-    if region.pages as usize != FRAMEBUFFER_PAGES {
+    if region.pages as u32 != gui::FRAMEBUFFER_PAGES {
         frame.registers[0] = Status::Invalid as i64 as u64;
         return Some(0);
     }
-    let requested = (
-        frame.registers[1],
-        frame.registers[2],
-        frame.registers[3],
-        frame.registers[4],
-    );
-    let (x, y, width, height) = if requested == (0, 0, 0, 0) {
-        (0usize, 0usize, 1024usize, 768usize)
-    } else {
-        let Ok(x) = usize::try_from(requested.0) else {
-            frame.registers[0] = Status::Invalid as i64 as u64;
+    let (mode, rect) = if rotate {
+        if !gui::MOBILE {
+            frame.registers[0] = Status::NotSupported as i64 as u64;
             return Some(0);
-        };
-        let Ok(y) = usize::try_from(requested.1) else {
-            frame.registers[0] = Status::Invalid as i64 as u64;
-            return Some(0);
-        };
-        let Ok(width) = usize::try_from(requested.2) else {
-            frame.registers[0] = Status::Invalid as i64 as u64;
-            return Some(0);
-        };
-        let Ok(height) = usize::try_from(requested.3) else {
-            frame.registers[0] = Status::Invalid as i64 as u64;
-            return Some(0);
-        };
-        if width == 0
-            || height == 0
-            || x.checked_add(width).is_none_or(|right| right > 1024)
-            || y.checked_add(height).is_none_or(|bottom| bottom > 768)
-        {
+        }
+        if frame.registers[1] > 1 || frame.registers[2..6] != [0; 4] {
             frame.registers[0] = Status::Invalid as i64 as u64;
             return Some(0);
         }
-        (x, y, width, height)
+        let mode = gui::DISPLAY.oriented(frame.registers[1] == 1);
+        (mode, mode.full_rect())
+    } else {
+        let mode = crate::gpu::current_mode();
+        // A stale full update or top-left rectangle can fit both modes but
+        // would read the old buffer with the new row stride.
+        if gui::MOBILE && frame.registers[5] != (mode != gui::DISPLAY) as u64 {
+            frame.registers[0] = Status::Invalid as i64 as u64;
+            return Some(0);
+        }
+        let Some(rect) = mode.present_rect([
+            frame.registers[1],
+            frame.registers[2],
+            frame.registers[3],
+            frame.registers[4],
+        ]) else {
+            frame.registers[0] = Status::Invalid as i64 as u64;
+            return Some(0);
+        };
+        (mode, rect)
     };
+    let (x, y) = (rect.x as u32, rect.y as u32);
+    let (width, height) = (rect.width, rect.height);
     let Some(destination) = crate::gpu::framebuffer_mut() else {
         frame.registers[0] = Status::NotFound as i64 as u64;
         return Some(0);
     };
     for row in y..y + height {
-        let mut offset = (row * 1024 + x) * 4;
-        let mut remaining = width * 4;
+        let mut offset = row as usize * mode.stride_bytes() + x as usize * 4;
+        let mut remaining = width as usize * 4;
         while remaining != 0 {
             let page = offset / 4096;
             let within_page = offset % 4096;
@@ -1413,14 +1408,14 @@ pub fn handle_gui_present(frame: &mut ExceptionFrame, syscall: u64) -> Option<u6
         }
     }
     frame.registers[0] =
-        if crate::gpu::flush_rect(x as u32, y as u32, width as u32, height as u32).is_ok() {
+        if crate::gpu::flush_rect(mode, rect).is_ok() {
             if !GUI_PRESENT_REPORTED.swap(true, Ordering::AcqRel) {
                 crate::kprintln!(
                     "[gui] EL0 windowd presented scanout bytes={} dma-isolated=true",
                     destination.len()
                 );
             }
-            if (width != 1024 || height != 768)
+            if (width != mode.width || height != mode.height)
                 && !GUI_PARTIAL_PRESENT_REPORTED.swap(true, Ordering::AcqRel)
             {
                 crate::kprintln!(
@@ -1630,7 +1625,9 @@ pub fn mark_current_ready() {
 }
 
 pub fn enable_gui_services() {
-    EXPECTED_SERVICE_MASK.store((1u32 << SERVICE_COUNT) - 1, Ordering::Release);
+    if !microsystem_abi::gui::MOBILE {
+        EXPECTED_SERVICE_MASK.store((1u32 << SERVICE_COUNT) - 1, Ordering::Release);
+    }
 }
 
 pub fn ready_count() -> u32 {
@@ -1852,6 +1849,9 @@ fn start_thread_locked(
         })
         .flatten();
     let (task, image, application) = if let Some(task) = service_task {
+        if !microsystem_abi::service::enabled(task) {
+            return Err(Status::NotSupported);
+        }
         if !matches!(state.threads[task], ThreadState::Exited) {
             return Err(Status::Busy);
         }
@@ -1978,12 +1978,13 @@ fn start_thread_locked(
         state.applications[index] = ApplicationSlot {
             program,
             profile,
-            exit_status: 0,
-            cpu_mask: 0,
-            cpu_ticks: [0; CPU_COUNT],
-            reclaimed_frames: 0,
-            reclaimed_pools: 0,
-            reclaimed_mappings: 0,
+            gui_token: launch
+                .filter(|l| {
+                    microsystem_abi::gui::MOBILE
+                        && l.flags & microsystem_abi::THREAD_LAUNCH_FLAG_GUI != 0
+                })
+                .map_or(0, |l| l.arguments[0]),
+            ..ApplicationSlot::EMPTY
         };
     }
     #[cfg(target_arch = "x86_64")]
@@ -2209,7 +2210,7 @@ fn finish_service(state: &mut State, task: usize, status: i64) {
             _ => false,
         };
         if waiting {
-            state.threads[client] = ThreadState::Runnable;
+            state.wake(client);
             state.contexts[client].registers[0] = Status::Io as i64 as u64;
         }
         if state.reply_to[client] == Some(task) {
@@ -2536,6 +2537,9 @@ fn switch(frame: &mut ExceptionFrame) {
     preempt::save(&mut state.contexts[current], frame);
     if matches!(state.threads[current], ThreadState::Running { cpu: owner } if owner == cpu) {
         state.threads[current] = ThreadState::Runnable;
+        if microsystem_abi::gui::MOBILE {
+            mobile_task::park_if_requested(state, current);
+        }
     } else if let ThreadState::Terminating { cpu: owner, status } = state.threads[current] {
         if owner == cpu {
             if current < SERVICE_COUNT {
@@ -2846,7 +2850,7 @@ fn receive_after_reply(
             transfer.commit();
         }
         if let Some((caller, _)) = reply {
-            state.threads[caller] = ThreadState::Runnable;
+            state.wake(caller);
             state.contexts[caller].registers[0] = Status::Ok as i64 as u64;
             state.reply_to[server] = None;
         }
@@ -2880,7 +2884,7 @@ fn receive_after_reply(
             match transfer {
                 Ok(transfer) => break Some((caller, reply_buffer, deadline, transfer)),
                 Err(status) => {
-                    state.threads[caller] = ThreadState::Runnable;
+                    state.wake(caller);
                     state.contexts[caller].registers[0] = status as i64 as u64;
                 }
             }
@@ -2907,7 +2911,7 @@ fn receive_after_reply(
         }
         request_transfer.commit();
         if let Some((previous, _)) = reply {
-            state.threads[previous] = ThreadState::Runnable;
+            state.wake(previous);
             state.contexts[previous].registers[0] = Status::Ok as i64 as u64;
         }
         state.endpoints[endpoint_index].receive();
@@ -2942,7 +2946,7 @@ fn receive_after_reply(
     }
     preempt::save(&mut state.contexts[server], frame);
     if let Some((caller, _)) = reply {
-        state.threads[caller] = ThreadState::Runnable;
+        state.wake(caller);
         state.contexts[caller].registers[0] = Status::Ok as i64 as u64;
         state.reply_to[server] = None;
     }
@@ -4210,7 +4214,7 @@ fn take_notification_bits(object: u32, mask: u64) -> Option<u64> {
 fn allocate_runtime_frame(pool_object: u32) -> Result<u32, Status> {
     if (current_task(unsafe { &*STATE.0.get() }) >= APPLICATION_START
         || pool_object == SCRIPT_MEMORY_POOL_OBJECT)
-        && physical_memory::free_frames() <= 64
+        && !microsystem_kernel::vm::application_frames_available(physical_memory::free_frames(), 1, 0)
     {
         return Err(Status::NoMemory);
     }
@@ -4571,6 +4575,7 @@ fn expire_deadlines() {
     for task in 0..TASK_COUNT {
         let deadline = match state.threads[task] {
             ThreadState::Runnable
+            | ThreadState::Frozen(_)
             | ThreadState::Running { .. }
             | ThreadState::Exited
             | ThreadState::Terminating { .. } => 0,
@@ -4593,13 +4598,13 @@ fn expire_deadlines() {
                 }
             }
             ThreadState::Sleeping { .. } => {
-                state.threads[task] = ThreadState::Runnable;
+                state.wake(task);
                 state.contexts[task].registers[0] = Status::Ok as i64 as u64;
                 continue;
             }
             _ => {}
         }
-        state.threads[task] = ThreadState::Runnable;
+        state.wake(task);
         state.contexts[task].registers[0] = Status::TimedOut as i64 as u64;
     }
 }
@@ -4618,7 +4623,7 @@ fn wake_notifications(only: Option<u32>) -> bool {
             continue;
         };
         if bits != 0 {
-            state.threads[task] = ThreadState::Runnable;
+            state.wake(task);
             state.contexts[task].registers[0] = bits;
             woke = true;
         }

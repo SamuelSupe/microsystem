@@ -124,8 +124,18 @@ pub extern "C" fn _start() -> ! {
     start_service("db", 13);
     start_service("shell", 5);
     start_service("netd", 12);
-    start_service("sshd", 11);
-    if gui {
+    if !gui::MOBILE {
+        start_service("sshd", 11);
+    }
+    if gui::MOBILE && gui {
+        let _ = microsystem_user_rt::debug_write(
+            b"[bootfs] root task started manifest services=devmgr,console,block,mfs,db,shell,netd,windowd\n",
+        );
+        start_service("windowd", 7);
+        GUI_AVAILABLE.store(1, Ordering::Release);
+    } else if gui::MOBILE {
+        let _ = microsystem_user_rt::debug_write(b"[mobile] display unavailable ready=false\n");
+    } else if gui {
         let _ = microsystem_user_rt::debug_write(
             b"[bootfs] root task started manifest services=devmgr,console,block,mfs,db,shell,netd,sshd,windowd,terminal,files,monitor\n",
         );
@@ -178,7 +188,7 @@ pub extern "C" fn _start() -> ! {
             supervisor.request(request, reply)
         })
         .unwrap_or(false);
-        supervisor.poll();
+        supervisor.poll(&mut identities);
         active |=
             service_endpoint(boot_cap::APPLICATION_ENDPOINT, native::request).unwrap_or(false);
         launch_pending_desktop_application();
@@ -227,7 +237,11 @@ fn service_desktop_launch_endpoint() -> Result<bool, Status> {
         if !matches!(
             application,
             gui::Application::Reader | gui::Application::Editor
-        ) {
+        ) && application.managed_slot().is_none()
+        {
+            return Status::AccessDenied;
+        }
+        if gui::MOBILE && microsystem_user_rt::ipc_peer() != Ok(7) {
             return Status::AccessDenied;
         }
         match DESKTOP_LAUNCH_PENDING.compare_exchange(
@@ -250,6 +264,28 @@ fn launch_pending_desktop_application() {
     // windowd supplies only this enum. Paths and launcher policy stay in init so a
     // compromised GUI service cannot turn the launcher into an arbitrary script broker.
     let (source, policy, path, argv) = match application {
+        gui::Application::Capture | gui::Application::Review if gui::MOBILE => (
+            b"--!mica 1\n--!allow gui.window\n".as_slice(),
+            b"gui.window\n".as_slice(),
+            if application == gui::Application::Capture {
+                b"/.system/managed/1.mica".as_slice()
+            } else {
+                b"/.system/managed/2.mica".as_slice()
+            },
+            b"".as_slice(),
+        ),
+        gui::Application::Reader if gui::MOBILE => (
+            b"--!mica 1\n--!allow gui.window\n".as_slice(),
+            b"gui.window\n".as_slice(),
+            b"/.system/examples/mica/mobile-files.mica".as_slice(),
+            b"".as_slice(),
+        ),
+        gui::Application::Editor if gui::MOBILE => (
+            b"--!mica 1\n--!allow gui.window\n".as_slice(),
+            b"gui.window\n".as_slice(),
+            b"/.system/examples/mica/mobile-notes.mica".as_slice(),
+            b"".as_slice(),
+        ),
         gui::Application::Reader => (
             b"--!mica 1\n--!allow gui.window\n--!allow net.browse\n--!allow fs.write:/data\n"
                 .as_slice(),
@@ -280,7 +316,10 @@ fn launch_pending_desktop_application() {
                 Ok(actor) if actor.role != microsystem_identity::READER => {
                     launch_script_session(region, true, Some(application), &mut reply, actor)
                 }
-                _ => Status::AccessDenied,
+                _ => {
+                    let _ = microsystem_user_rt::cap_delete(region);
+                    Status::AccessDenied
+                }
             };
             if status == Status::Ok && reply.caps[1] != CapHandle::INVALID {
                 let _ = microsystem_user_rt::cap_delete(reply.caps[1]);
@@ -946,8 +985,11 @@ fn delegate_block_transport() -> Result<bool, Status> {
     Ok(reply.words[0] != 0)
 }
 
-fn terminate_script_sessions() {
+fn terminate_script_sessions(network_only: bool) {
     for (index, region) in SCRIPT_REGIONS.iter().enumerate() {
+        if gui::MOBILE && network_only && SCRIPT_GUI_EVENTS[index].load(Ordering::Acquire) != 0 {
+            continue;
+        }
         if region.load(Ordering::Acquire) != 0 {
             let _ = microsystem_user_rt::thread_kill(
                 process::FIRST_APPLICATION_PID + index as u64,
@@ -1362,6 +1404,20 @@ fn launch_script_session(
     reply: &mut Message,
     actor: microsystem_identity::Actor,
 ) -> Status {
+    // Only the trusted launch endpoint supplies this enum. Never derive a
+    // managed principal from a path or from script-controlled session fields.
+    let managed_slot = desktop_application.and_then(gui::Application::managed_slot);
+    if gui::MOBILE
+        && gui_requested
+        && managed_slot.is_none()
+        && !matches!(
+            desktop_application,
+            Some(gui::Application::Editor | gui::Application::Reader)
+        )
+    {
+        let _ = microsystem_user_rt::cap_delete(region);
+        return Status::AccessDenied;
+    }
     let desktop_application = desktop_application.or_else(|| identify_desktop_application(region));
     let (_allow_random, allow_stats, allow_gui, token) = match inspect_script_permissions(region) {
         Ok(permissions) => permissions,
@@ -1383,7 +1439,7 @@ fn launch_script_session(
             Status::AccessDenied
         };
     }
-    if let Err(status) = register_script_filesystem(region, token, actor.uid) {
+    if let Err(status) = register_script_filesystem(region, token, actor.uid, managed_slot) {
         let _ = microsystem_user_rt::debug_write_u64(
             b"[mica] launch rejected stage=filesystem status=",
             (status as i64).unsigned_abs(),
@@ -1392,7 +1448,10 @@ fn launch_script_session(
         let _ = microsystem_user_rt::cap_delete(region);
         return status;
     }
-    if let Err(status) = register_script_network(region, token) {
+    // Mobile GUI applications have no network policy and work offline.
+    if !(gui::MOBILE && gui_requested)
+        && let Err(status) = register_script_network(region, token)
+    {
         let _ = microsystem_user_rt::debug_write_u64(
             b"[mica] launch rejected stage=network status=",
             (status as i64).unsigned_abs(),
@@ -1459,7 +1518,7 @@ fn launch_script_session(
                 return status;
             }
         };
-        let endpoint_slot = match gui_endpoint::reserve(token) {
+        let endpoint_slot = match gui_endpoint::SLOTS.reserve(token) {
             Some(slot) => slot,
             None => {
                 let _ = microsystem_user_rt::cap_delete(events);
@@ -1473,7 +1532,7 @@ fn launch_script_session(
             }
         };
         if let Err(status) = gui_endpoint::initialize_ring(events) {
-            gui_endpoint::release(endpoint_slot, token);
+            gui_endpoint::SLOTS.release(endpoint_slot, token);
             let _ = microsystem_user_rt::cap_delete(events);
             let _ = microsystem_user_rt::cap_delete(commands);
             unregister_script_network(token);
@@ -1521,6 +1580,9 @@ fn launch_script_session(
         },
     ]);
     if let Some((commands, events, endpoint_slot)) = gui_resources {
+        if gui::MOBILE {
+            launch.arguments[0] = token;
+        }
         launch.caps[6] = commands;
         launch.caps[7] = events;
         launch.caps[8] = boot_cap::gui_dynamic_endpoint(endpoint_slot);
@@ -1537,7 +1599,7 @@ fn launch_script_session(
                 b"\n",
             );
             if let Some((commands, events, endpoint_slot)) = gui_resources {
-                gui_endpoint::release(endpoint_slot, token);
+                gui_endpoint::SLOTS.release(endpoint_slot, token);
                 let _ = microsystem_user_rt::cap_delete(events);
                 let _ = microsystem_user_rt::cap_delete(commands);
             }
@@ -1729,10 +1791,16 @@ fn inspect_script_permissions(region: CapHandle) -> Result<(bool, bool, bool, u6
     result
 }
 
-fn register_script_filesystem(region: CapHandle, token: u64, uid: u32) -> Result<(), Status> {
+fn register_script_filesystem(
+    region: CapHandle,
+    token: u64,
+    uid: u32,
+    managed_slot: Option<u32>,
+) -> Result<(), Status> {
     let mut request = Message::new(protocol::FILESYSTEM, filesystem::SCRIPT_REGISTER);
     request.words[3] = token;
     request.words[0] = uid as u64;
+    request.words[1] = u64::from(managed_slot.unwrap_or(0));
     request.caps[0] = region;
     let mut reply = Message::new(protocol::FILESYSTEM, 0);
     microsystem_user_rt::ipc_call(boot_cap::FILESYSTEM_ENDPOINT, &request, &mut reply, 0)?;
@@ -1857,7 +1925,9 @@ fn cleanup_script_session(pid: u64) {
     }
     if let Some(token) = SCRIPT_TOKENS.get(slot) {
         let token = token.swap(0, Ordering::AcqRel);
-        unregister_script_network(token);
+        if !(gui::MOBILE && endpoint_slot != 0) {
+            unregister_script_network(token);
+        }
         unregister_script_filesystem(token);
     }
     if let Some(region) = SCRIPT_REGIONS.get(slot) {

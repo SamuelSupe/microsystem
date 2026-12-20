@@ -1,0 +1,24 @@
+--!mica 1
+--!allow gui.window
+
+local mobile = require("mobile")
+local string = require("string")
+
+mobile.run("摘录", function(action, input, current)
+    local body = ""
+    if action == "start" then
+        if input == "" then return "", "选择一篇便签，保存开头 480 字" end
+        if not string.starts_with(input, "A1\n") and not string.starts_with(input, "A2\n") then
+            return nil, "无法识别摘录记录"
+        end
+        body = string.sub(input, 4)
+    elseif action == "import" then
+        body = string.sub(input, 1, 480)
+    elseif action == "export" and current ~= "" then
+        body = string.sub(current, 4)
+        return "摘录 · " + body, string.sub(body, 1, 96)
+    else
+        return nil, "请先导入便签"
+    end
+    return "A2\n" + body, string.sub(body, 1, 96)
+end)

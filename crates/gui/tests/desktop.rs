@@ -258,26 +258,41 @@ fn closed_window_slot_can_be_reused_for_reopen() {
 #[test]
 fn diagonal_resize_tracks_both_axes_and_keeps_the_top_left_anchored() {
     let mut desktop = Desktop::new();
-    let original = rect(160, 100, 360, 200);
+    let original = if gui::MOBILE {
+        rect(20, 100, 200, 200)
+    } else {
+        rect(160, 100, 360, 200)
+    };
     let id = desktop.create_window(1, original, b"Example").unwrap();
-    let start = (518, 298);
+    let start = (original.x + original.width as i32 - 2, 298);
     desktop
-        .drag_resize(id, original, start, (638, 298))
+        .drag_resize(id, original, start, (start.0 + 120, 298))
         .unwrap();
     desktop
-        .drag_resize(id, original, start, (638, 368))
+        .drag_resize(id, original, start, (start.0 + 120, 368))
         .unwrap();
-    assert_eq!(desktop.window(id).unwrap().rect, rect(160, 100, 480, 270));
+    assert_eq!(
+        desktop.window(id).unwrap().rect,
+        rect(original.x, 100, original.width + 120, 270)
+    );
     desktop
-        .drag_resize(id, original, start, (1023, 767))
+        .drag_resize(
+            id,
+            original,
+            start,
+            (
+                gui::LOGICAL_WIDTH as i32 - 1,
+                gui::LOGICAL_HEIGHT as i32 - 1,
+            ),
+        )
         .unwrap();
     assert_eq!(
         desktop.window(id).unwrap().rect,
         rect(
-            160,
+            original.x,
             100,
-            gui::WIDTH - 160,
-            gui::HEIGHT - gui::DOCK_HEIGHT - 100
+            gui::LOGICAL_WIDTH - original.x as u32,
+            gui::LOGICAL_HEIGHT - gui::DOCK_HEIGHT - 100
         )
     );
 }
@@ -286,10 +301,14 @@ fn diagonal_resize_tracks_both_axes_and_keeps_the_top_left_anchored() {
 fn switching_tasks_keeps_zoom_and_reassigns_keyboard_focus() {
     let mut desktop = Desktop::new();
     let a = desktop
-        .create_window(1, rect(42, 72, 520, 300), b"Terminal")
+        .create_window(
+            1,
+            rect(42, 72, 520.min(gui::LOGICAL_WIDTH), 300),
+            b"Terminal",
+        )
         .unwrap();
     let b = desktop
-        .create_window(2, rect(74, 90, 320, 230), b"Files")
+        .create_window(2, rect(30, 90, 320, 230), b"Files")
         .unwrap();
     desktop.action(b, gui::WindowAction::Maximize).unwrap();
     desktop.activate(a).unwrap();
@@ -302,7 +321,7 @@ fn switching_tasks_keeps_zoom_and_reassigns_keyboard_focus() {
     desktop.activate(b).unwrap();
     assert_eq!(desktop.window(b).unwrap().state, WindowState::Maximized);
     desktop.action(b, gui::WindowAction::Restore).unwrap();
-    assert_eq!(desktop.window(b).unwrap().rect, rect(74, 90, 320, 230));
+    assert_eq!(desktop.window(b).unwrap().rect, rect(30, 90, 320, 230));
     desktop.action(b, gui::WindowAction::Close).unwrap();
     assert_eq!(desktop.focused(), Some(a));
     assert_eq!(

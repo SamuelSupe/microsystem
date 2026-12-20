@@ -132,19 +132,20 @@ mod tests {
     #[test]
     fn long_pointer_jump_transfers_only_the_two_visible_footprints() {
         let mut damage = DirtyRegions::new();
+        let (right, bottom) = (gui::WIDTH as i32, gui::HEIGHT as i32);
         damage.push(rect(-2, -3, 16, 21));
-        damage.push(rect(1018, 753, 16, 21));
-        damage.push(rect(1024, 768, 200, 40));
+        damage.push(rect(right - 6, bottom - 15, 16, 21));
+        damage.push(rect(right, bottom, 200, 40));
         assert_eq!(
             damage.for_present(),
-            [rect(0, 0, 14, 18), rect(1018, 753, 6, 15)]
+            [rect(0, 0, 14, 18), rect(right - 6, bottom - 15, 6, 15)]
         );
     }
 
     #[test]
     fn short_pointer_move_stays_together_during_a_monitor_refresh() {
         let mut damage = DirtyRegions::new();
-        let monitor = rect(666, 412, 290, 190);
+        let monitor = rect(gui::WIDTH as i32 - 358, 412, 290, 190);
         damage.push(rect(72, 41, 14, 20));
         damage.push(monitor);
         damage.push(rect(108, 41, 14, 20));
@@ -160,10 +161,8 @@ mod tests {
         damage.push(rect(1, 8, 3, 4));
         damage.push(rect(0, 0, 10, 5));
         damage.push(rect(8, 4, 3, 10));
-        damage.push(rect(670, 704, 8, 8));
-        assert_eq!(
-            damage.for_present(),
-            [rect(0, 0, 11, 14), rect(670, 704, 8, 8)]
-        );
+        let remote = rect(gui::WIDTH as i32 - 32, 704, 8, 8);
+        damage.push(remote);
+        assert_eq!(damage.for_present(), [rect(0, 0, 11, 14), remote]);
     }
 }

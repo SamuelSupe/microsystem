@@ -1,28 +1,10 @@
 //! Ownership follows the session token, even after the process slot is reused.
-use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use core::sync::atomic::{AtomicU32, Ordering};
 use microsystem_abi::{CapHandle, Message, Rights, Status, boot_cap, gui, protocol, script};
+use microsystem_init::GuiSlots;
 
-static GUI_ENDPOINT_OWNERS: [AtomicU64; gui::MAX_DYNAMIC_CLIENTS] =
-    [const { AtomicU64::new(0) }; gui::MAX_DYNAMIC_CLIENTS];
+pub(super) static SLOTS: GuiSlots = GuiSlots::new();
 static RETIRING: AtomicU32 = AtomicU32::new(0);
-
-pub(super) fn reserve(token: u64) -> Option<usize> {
-    GUI_ENDPOINT_OWNERS
-        .iter()
-        .enumerate()
-        .find_map(|(index, owner)| {
-            owner
-                .compare_exchange(0, token, Ordering::AcqRel, Ordering::Acquire)
-                .is_ok()
-                .then_some(index)
-        })
-}
-
-pub(super) fn release(index: usize, token: u64) {
-    if let Some(owner) = GUI_ENDPOINT_OWNERS.get(index) {
-        let _ = owner.compare_exchange(token, 0, Ordering::AcqRel, Ordering::Acquire);
-    }
-}
 
 pub(super) fn initialize_ring(events: CapHandle) -> Result<(), Status> {
     microsystem_user_rt::frame_map(
@@ -90,7 +72,7 @@ pub(super) fn register(
 }
 
 pub(super) fn retire(index: usize, token: u64) {
-    if GUI_ENDPOINT_OWNERS[index].load(Ordering::Acquire) != token {
+    if SLOTS.owner(index) != Some(token) {
         return;
     }
     let mut request = Message::new(protocol::GUI, gui::Operation::UnregisterClient as u16);
@@ -117,7 +99,7 @@ pub(super) fn retire(index: usize, token: u64) {
         )
     {
         RETIRING.fetch_and(!(1 << index), Ordering::AcqRel);
-        release(index, token);
+        SLOTS.release(index, token);
     } else {
         RETIRING.fetch_or(1 << index, Ordering::AcqRel);
     }
@@ -125,7 +107,7 @@ pub(super) fn retire(index: usize, token: u64) {
 
 pub(super) fn retry_retired() {
     let index = RETIRING.load(Ordering::Acquire).trailing_zeros() as usize;
-    if let Some(owner) = GUI_ENDPOINT_OWNERS.get(index) {
-        retire(index, owner.load(Ordering::Acquire));
+    if let Some(owner) = SLOTS.owner(index) {
+        retire(index, owner);
     }
 }

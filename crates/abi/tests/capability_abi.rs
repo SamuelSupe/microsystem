@@ -59,6 +59,13 @@ fn syscall_and_status_numbers_are_stable() {
     assert_eq!(Syscall::ThreadKill as u16, 21);
     assert_eq!(Syscall::SystemControl as u16, 22);
     assert_eq!(Syscall::NotificationSignal as u16, 23);
+    assert_eq!(Syscall::GuiPresent as u16, 25);
+    assert_eq!(Syscall::GuiRotate as u16, 49);
+    assert_eq!(Syscall::MobileTask as u16, 50);
+    assert_eq!(
+        core::mem::size_of::<microsystem_abi::mobile_task::InfoV1>(),
+        56
+    );
     assert_eq!(
         boot_cap::DEVICE_SYSTEM_CONTROL,
         CapHandle::from_parts(19, 1)
@@ -148,6 +155,16 @@ fn desktop_application_launch_contract_is_stable() {
         gui::Application::from_u64(5),
         Some(gui::Application::Editor)
     );
-    assert_eq!(gui::Application::from_u64(6), None);
+    for (number, application, slot) in [
+        (6, gui::Application::Capture, 1),
+        (7, gui::Application::Review, 2),
+    ] {
+        assert_eq!(
+            gui::Application::from_u64(number),
+            gui::MOBILE.then_some(application)
+        );
+        assert_eq!(application.managed_slot(), gui::MOBILE.then_some(slot));
+    }
+    assert_eq!(gui::Application::from_u64(8), None);
     assert_eq!(boot_cap::GUI_LAUNCH_ENDPOINT.slot(), 84);
 }

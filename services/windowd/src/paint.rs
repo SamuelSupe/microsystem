@@ -95,6 +95,7 @@ impl Face {
 }
 
 pub struct Canvas<'a> {
+    stride: usize,
     pixels: &'a mut [u32],
     pub clip: Rect,
 }
@@ -103,7 +104,39 @@ impl<'a> Canvas<'a> {
     pub fn new(pixels: &'a mut [u32], damage: Rect) -> Self {
         Self {
             pixels,
+            stride: gui::LOGICAL_WIDTH as usize,
             clip: damage,
+        }
+    }
+
+    pub fn surface(pixels: &'a mut [u32], width: usize, height: usize) -> Self {
+        Self {
+            pixels: &mut pixels[..width * height],
+            stride: width,
+            clip: rect(0, 0, width as u32, height as u32),
+        }
+    }
+
+    /// Scale a single alpha mask so measurement, selection and hit testing use
+    /// the same advances for both ASCII and Unifont glyphs.
+    pub fn large_text(&mut self, font: &mut FontCache, mut x: i32, y: i32, text: &str, color: u32) {
+        for ch in text.chars() {
+            if x >= self.clip.x + self.clip.width as i32 {
+                break;
+            }
+            let mut mask = [0u32; 24 * 24];
+            let mut glyph = Canvas::surface(&mut mask, 24, 24);
+            let width = glyph.character(font, BODY, 0, 0, ch, 0xffffff);
+            let advance = (width * 3 + 1) / 2;
+            for row in 0..30 {
+                for col in 0..advance {
+                    let alpha = mask[(row * 2 / 3 * 24 + col * 2 / 3) as usize] & 255;
+                    if alpha != 0 {
+                        self.pixel(x + col, y + row, color, alpha);
+                    }
+                }
+            }
+            x += advance;
         }
     }
 
@@ -133,6 +166,7 @@ impl<'a> Canvas<'a> {
             return;
         }
         let mut saved = [0u32; (2 * R * R) as usize];
+        let stride = self.stride;
         let corners = |pixels: &mut [u32], saved: &mut [u32], restore: bool| {
             for dy in 0..R {
                 let y = bottom - 1 - dy;
@@ -148,7 +182,7 @@ impl<'a> Canvas<'a> {
                             continue;
                         }
                         let slot = 2 * (dy * R + dx) as usize + side;
-                        let pixel = &mut pixels[y as usize * gui::WIDTH as usize + x as usize];
+                        let pixel = &mut pixels[y as usize * stride + x as usize];
                         if restore {
                             *pixel = mix(saved[slot], *pixel, (inside * 256 / (8 * R)) as u32);
                         } else {
@@ -169,7 +203,7 @@ impl<'a> Canvas<'a> {
         let left = clip.x as usize;
         let right = left + clip.width as usize;
         for y in clip.y as usize..clip.y as usize + clip.height as usize {
-            let row = &mut self.pixels[y * gui::WIDTH as usize..][..gui::WIDTH as usize];
+            let row = &mut self.pixels[y * gui::LOGICAL_WIDTH as usize..][..self.stride];
             let mut x = 0;
             for i in (word(4 * y) as usize..word(4 * y + 4) as usize).step_by(4) {
                 let run = word(i);
@@ -187,7 +221,7 @@ impl<'a> Canvas<'a> {
 
     pub fn pixel(&mut self, x: i32, y: i32, color: u32, opacity: u32) {
         if contains(self.clip, (x, y)) {
-            let p = &mut self.pixels[y as usize * gui::WIDTH as usize + x as usize];
+            let p = &mut self.pixels[y as usize * self.stride + x as usize];
             *p = if opacity >= 255 {
                 color
             } else {
@@ -234,7 +268,7 @@ impl<'a> Canvas<'a> {
             if x1 >= x2 {
                 continue;
             }
-            let row = y as usize * gui::WIDTH as usize;
+            let row = y as usize * self.stride;
             let line = &mut self.pixels[row + x1 as usize..row + x2 as usize];
             if opacity >= 255 {
                 line.fill(color);
@@ -400,6 +434,38 @@ impl<'a> Canvas<'a> {
                 break;
             }
             x += self.character(font, face, x, y, ch, color);
+        }
+    }
+}
+
+impl Canvas<'_> {
+    /// Portrait crop of the same RLE panorama used on the desktop.
+    pub fn mobile_wallpaper(&mut self) {
+        let word = |at| u32::from_le_bytes(LANDSCAPE[at..at + 4].try_into().unwrap());
+        let width = self.stride;
+        let height = self.clip.height as usize;
+        let left = (1024 - width) / 2;
+        let right = left + width;
+        for y in 0..height {
+            let offset = y * width;
+            let row = &mut self.pixels[offset..offset + width];
+            let source = if width > height {
+                150 + y
+            } else {
+                y * 768 / height
+            };
+            let mut x = 0;
+            for i in (word(4 * source) as usize..word(4 * source + 4) as usize).step_by(4) {
+                let run = word(i);
+                let end = x + (run >> 24) as usize + 1;
+                if end > left {
+                    row[x.max(left) - left..end.min(right) - left].fill(run & 0xffffff);
+                }
+                if end >= right {
+                    break;
+                }
+                x = end;
+            }
         }
     }
 }

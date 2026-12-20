@@ -6,6 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+microsystem-abi = { path = "../crates/abi" }
+microsystem-msapp = { path = "../crates/msapp", features = ["signing"] }
 base64 = "0.22"
 ed25519-dalek = "2.1"
 flate2 = "1"

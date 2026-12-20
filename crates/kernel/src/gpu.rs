@@ -1,14 +1,14 @@
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicBool, Ordering};
+use microsystem_abi::gui::{self, DisplayMode, FRAMEBUFFER_BYTES, FRAMEBUFFER_PAGES, Rect};
 
 use crate::dtb::PlatformInfo;
 use crate::pci;
 use crate::smmu;
 
-const WIDTH: usize = 1024;
-const HEIGHT: usize = 768;
-const FRAMEBUFFER_BYTES: usize = WIDTH * HEIGHT * 4;
-const FRAMEBUFFER_PAGES: usize = FRAMEBUFFER_BYTES / 4096;
+const _: () = assert!(!gui::MOBILE || cfg!(target_arch = "aarch64"));
+const WIDTH: usize = gui::WIDTH as usize;
+const HEIGHT: usize = gui::HEIGHT as usize;
 const QUEUE_BYTES: usize = 4096;
 const QUEUE_SIZE: u16 = 16;
 const DESC_OFFSET: usize = 0;
@@ -31,7 +31,6 @@ const CMD_TRANSFER_TO_HOST_2D: u32 = 0x0105;
 const CMD_RESOURCE_ATTACH_BACKING: u32 = 0x0106;
 const RESP_OK_NODATA: u32 = 0x1100;
 const FORMAT_B8G8R8X8_UNORM: u32 = 2;
-const RESOURCE_ID: u32 = 1;
 const VRING_DESC_F_NEXT: u16 = 1;
 const VRING_DESC_F_WRITE: u16 = 2;
 
@@ -51,6 +50,7 @@ static FRAMEBUFFER: FramebufferCell =
     FramebufferCell(UnsafeCell::new(Framebuffer([0; WIDTH * HEIGHT])));
 static QUEUE: QueueCell = QueueCell(UnsafeCell::new(Queue([0; QUEUE_BYTES])));
 static ACTIVE: AtomicBool = AtomicBool::new(false);
+static LANDSCAPE: AtomicBool = AtomicBool::new(false);
 static mut TRANSPORT: Option<pci::VirtioTransport> = None;
 
 pub fn activate(platform: PlatformInfo) -> Result<(), ()> {
@@ -70,21 +70,43 @@ pub fn activate(platform: PlatformInfo) -> Result<(), ()> {
     smmu::map_gui_pages(
         stream_id,
         framebuffer_physical(),
-        FRAMEBUFFER_PAGES,
+        FRAMEBUFFER_PAGES as usize,
         queue_physical(),
     )
     .map_err(|_| activation_failed("dma-map"))?;
     smmu::attach_stream(stream_id).map_err(|_| activation_failed("iommu-attach"))?;
     negotiate(transport).map_err(|_| activation_failed("features"))?;
     configure_queue(transport).map_err(|_| activation_failed("queue"))?;
-    create_scanout(transport).map_err(|_| activation_failed("scanout"))?;
+    // Both host resources read from the same DMA pages. Keep the old host
+    // image visible until the entire replacement has reached the other one.
+    create_resource(transport, gui::DISPLAY)?;
+    if gui::MOBILE {
+        create_resource(transport, gui::DISPLAY.oriented(true))?;
+    }
+    let full = gui::DISPLAY.full_rect();
+    command_transfer(transport, gui::DISPLAY, full)?;
+    set_scanout(transport, gui::DISPLAY)?;
+    command_flush(transport, gui::DISPLAY, full)?;
+    LANDSCAPE.store(false, Ordering::Release);
     unsafe { TRANSPORT = Some(transport) };
     ACTIVE.store(true, Ordering::Release);
     crate::kprintln!(
-        "[gui] virtio-gpu scanout ready resolution=1024x768 format=XRGB8888 stream-id={:#x} iova={:#x}",
+        "[gui] virtio-gpu scanout ready resolution={}x{} format=XRGB8888 stream-id={:#x} iova={:#x}",
+        WIDTH,
+        HEIGHT,
         stream_id,
         smmu::GUI_IOVA
     );
+    if gui::MOBILE {
+        crate::kprintln!(
+            "[gui] mobile display scale={} stride={} pages={} pool={} queue-iova={:#x}",
+            gui::SCALE,
+            gui::STRIDE_BYTES,
+            FRAMEBUFFER_PAGES,
+            crate::service_runtime::GUI_MEMORY_POOL_QUOTA,
+            smmu::GUI_QUEUE_IOVA
+        );
+    }
     Ok(())
 }
 
@@ -101,22 +123,62 @@ pub fn framebuffer_mut() -> Option<&'static mut [u8]> {
     })
 }
 
-pub fn flush_rect(x: u32, y: u32, width: u32, height: u32) -> Result<(), ()> {
+pub fn current_mode() -> DisplayMode {
+    if gui::MOBILE && LANDSCAPE.load(Ordering::Acquire) {
+        gui::DISPLAY.oriented(true)
+    } else {
+        gui::DISPLAY
+    }
+}
+
+// Called with the runtime state lock held across validation, copy and flush.
+pub fn flush_rect(mode: DisplayMode, rect: Rect) -> Result<(), ()> {
     if !ACTIVE.load(Ordering::Acquire) {
         return Err(());
     }
-    if width == 0
-        || height == 0
-        || x.checked_add(width)
-            .is_none_or(|right| right > WIDTH as u32)
-        || y.checked_add(height)
-            .is_none_or(|bottom| bottom > HEIGHT as u32)
+    let previous = current_mode();
+    if mode != previous && (!gui::MOBILE || rect != mode.full_rect()) {
+        return Err(());
+    }
+    if mode != gui::DISPLAY && mode != gui::DISPLAY.oriented(true) {
+        return Err(());
+    }
+    if mode.present_rect([
+        rect.x as u64,
+        rect.y as u64,
+        rect.width as u64,
+        rect.height as u64,
+    ]) != Some(rect)
     {
         return Err(());
     }
     let transport = unsafe { TRANSPORT.ok_or(())? };
-    command_transfer(transport, x, y, width, height)?;
-    command_flush(transport, x, y, width, height)
+    command_transfer(transport, mode, rect)?;
+    if mode == previous {
+        return command_flush(transport, mode, rect);
+    }
+    if set_scanout(transport, mode)
+        .and_then(|_| command_flush(transport, mode, rect))
+        .is_err()
+    {
+        if ACTIVE.load(Ordering::Acquire)
+            && set_scanout(transport, previous)
+                .and_then(|_| command_flush(transport, previous, previous.full_rect()))
+                .is_err()
+        {
+            ACTIVE.store(false, Ordering::Release);
+        }
+        return Err(());
+    }
+    LANDSCAPE.store(mode != gui::DISPLAY, Ordering::Release);
+    crate::kprintln!(
+        "[gui] rotated resolution={}x{} stride={} pages={}",
+        mode.width,
+        mode.height,
+        mode.stride_bytes(),
+        mode.framebuffer_pages()
+    );
+    Ok(())
 }
 
 fn negotiate(transport: pci::VirtioTransport) -> Result<(), ()> {
@@ -172,33 +234,36 @@ fn configure_queue(transport: pci::VirtioTransport) -> Result<(), ()> {
     Ok(())
 }
 
-fn create_scanout(transport: pci::VirtioTransport) -> Result<(), ()> {
+fn resource_id(mode: DisplayMode) -> u32 {
+    if mode == gui::DISPLAY { 1 } else { 2 }
+}
+
+fn create_resource(transport: pci::VirtioTransport, mode: DisplayMode) -> Result<(), ()> {
     let mut create = [0u8; 40];
     put32(&mut create, 0, CMD_RESOURCE_CREATE_2D);
-    put32(&mut create, 24, RESOURCE_ID);
+    put32(&mut create, 24, resource_id(mode));
     put32(&mut create, 28, FORMAT_B8G8R8X8_UNORM);
-    put32(&mut create, 32, WIDTH as u32);
-    put32(&mut create, 36, HEIGHT as u32);
+    put32(&mut create, 32, mode.width);
+    put32(&mut create, 36, mode.height);
     submit(transport, &create).map_err(|_| command_failed("resource-create"))?;
 
     let mut attach = [0u8; 48];
     put32(&mut attach, 0, CMD_RESOURCE_ATTACH_BACKING);
-    put32(&mut attach, 24, RESOURCE_ID);
+    put32(&mut attach, 24, resource_id(mode));
     put32(&mut attach, 28, 1);
     put64(&mut attach, 32, smmu::GUI_IOVA);
     put32(&mut attach, 40, FRAMEBUFFER_BYTES as u32);
-    submit(transport, &attach).map_err(|_| command_failed("attach-backing"))?;
+    submit(transport, &attach).map_err(|_| command_failed("attach-backing"))
+}
 
+fn set_scanout(transport: pci::VirtioTransport, mode: DisplayMode) -> Result<(), ()> {
     let mut scanout = [0u8; 48];
     put32(&mut scanout, 0, CMD_SET_SCANOUT);
-    put32(&mut scanout, 32, WIDTH as u32);
-    put32(&mut scanout, 36, HEIGHT as u32);
+    put32(&mut scanout, 32, mode.width);
+    put32(&mut scanout, 36, mode.height);
     put32(&mut scanout, 40, 0);
-    put32(&mut scanout, 44, RESOURCE_ID);
-    submit(transport, &scanout).map_err(|_| command_failed("set-scanout"))?;
-    command_transfer(transport, 0, 0, WIDTH as u32, HEIGHT as u32)
-        .map_err(|_| command_failed("transfer"))?;
-    command_flush(transport, 0, 0, WIDTH as u32, HEIGHT as u32).map_err(|_| command_failed("flush"))
+    put32(&mut scanout, 44, resource_id(mode));
+    submit(transport, &scanout).map_err(|_| command_failed("set-scanout"))
 }
 
 fn command_failed(stage: &str) {
@@ -207,40 +272,37 @@ fn command_failed(stage: &str) {
 
 fn command_transfer(
     transport: pci::VirtioTransport,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
+    mode: DisplayMode,
+    rect: Rect,
 ) -> Result<(), ()> {
     let mut command = [0u8; 56];
     put32(&mut command, 0, CMD_TRANSFER_TO_HOST_2D);
-    put32(&mut command, 24, x);
-    put32(&mut command, 28, y);
-    put32(&mut command, 32, width);
-    put32(&mut command, 36, height);
-    put64(&mut command, 40, (y as u64 * WIDTH as u64 + x as u64) * 4);
-    put32(&mut command, 48, RESOURCE_ID);
+    put32(&mut command, 24, rect.x as u32);
+    put32(&mut command, 28, rect.y as u32);
+    put32(&mut command, 32, rect.width);
+    put32(&mut command, 36, rect.height);
+    put64(
+        &mut command,
+        40,
+        rect.y as u64 * mode.stride_bytes() as u64 + rect.x as u64 * 4,
+    );
+    put32(&mut command, 48, resource_id(mode));
     submit(transport, &command)
 }
 
-fn command_flush(
-    transport: pci::VirtioTransport,
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
-) -> Result<(), ()> {
+fn command_flush(transport: pci::VirtioTransport, mode: DisplayMode, rect: Rect) -> Result<(), ()> {
     let mut command = [0u8; 48];
     put32(&mut command, 0, CMD_RESOURCE_FLUSH);
-    put32(&mut command, 24, x);
-    put32(&mut command, 28, y);
-    put32(&mut command, 32, width);
-    put32(&mut command, 36, height);
-    put32(&mut command, 40, RESOURCE_ID);
+    put32(&mut command, 24, rect.x as u32);
+    put32(&mut command, 28, rect.y as u32);
+    put32(&mut command, 32, rect.width);
+    put32(&mut command, 36, rect.height);
+    put32(&mut command, 40, resource_id(mode));
     submit(transport, &command)
 }
 
 fn submit(transport: pci::VirtioTransport, request: &[u8]) -> Result<(), ()> {
+    let notify_offset = transport.queue_notify_offset().ok_or(())?;
     let queue = unsafe { &mut (*QUEUE.0.get()).0 };
     queue[REQUEST_OFFSET..REQUEST_OFFSET + request.len()].copy_from_slice(request);
     queue[RESPONSE_OFFSET..RESPONSE_OFFSET + 64].fill(0);
@@ -270,7 +332,6 @@ fn submit(transport: pci::VirtioTransport, request: &[u8]) -> Result<(), ()> {
     dma_barrier();
     put_u16(queue, AVAIL_OFFSET + 2, available.wrapping_add(1));
     dma_barrier();
-    let notify_offset = transport.queue_notify_offset().ok_or(())?;
     write16(transport.notify + notify_offset, 0);
     let deadline = crate::arch::clock_nanos().saturating_add(5_000_000_000);
     loop {
@@ -288,6 +349,9 @@ fn submit(transport: pci::VirtioTransport, request: &[u8]) -> Result<(), ()> {
         }
         core::hint::spin_loop();
     }
+    // A timed-out request can still own the DMA descriptors. Do not reuse
+    // them for a rollback or another frame without a device reset.
+    ACTIVE.store(false, Ordering::Release);
     if let Some(fault) = smmu::take_fault() {
         crate::kprintln!(
             "[gui] virtio-gpu DMA fault event={:#x} stream-id={:#x} iova={:#x}",

@@ -449,6 +449,9 @@ extern "C" fn rust_lower_sync(
     if let Some(action) = service_runtime::handle_system_stats(frame, syscall) {
         return action;
     }
+    if let Some(action) = service_runtime::handle_mobile_task(frame, syscall) {
+        return action;
+    }
     if let Some(action) = service_runtime::handle_gui_present(frame, syscall) {
         return action;
     }

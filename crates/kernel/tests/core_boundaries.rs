@@ -4,6 +4,119 @@ use microsystem_kernel::elf::{EM_AARCH64, ET_EXEC, ElfImage, PF_W, PF_X, USER_MI
 use microsystem_kernel::ipc::{EndpointQueue, Envelope, ReplySlot};
 use microsystem_kernel::memory::{FrameAllocator, Mapping, PAGE_SIZE};
 use microsystem_kernel::scheduler::{Scheduler, ThreadState};
+use microsystem_kernel::thread::{ThreadState as Resident, exclusive_device};
+
+#[test]
+fn freeze_defers_to_ipc_completion_and_preserves_unread_replies() {
+    for original in [
+        Resident::Sending {
+            endpoint: 7,
+            reply_buffer: 4096,
+            deadline: 500,
+        },
+        Resident::WaitingReply {
+            server: 6,
+            reply_buffer: 4096,
+            deadline: 500,
+        },
+        Resident::Receiving {
+            endpoint: 7,
+            buffer: 8192,
+            deadline: 1000,
+        },
+    ] {
+        let mut task = original;
+        let blockers = task.blockers(&ReplySlot::Idle, false, false);
+        assert_eq!(task.freeze(blockers), Err(Status::Busy));
+        assert_eq!(task, original);
+    }
+    let mut task = Resident::Runnable;
+    let mut mailbox = ReplySlot::Idle;
+    assert_eq!(
+        task.freeze(task.blockers(&mailbox, true, false)),
+        Err(Status::Busy)
+    );
+    mailbox.begin(7).unwrap();
+    assert_eq!(
+        task.freeze(task.blockers(&mailbox, false, false)),
+        Err(Status::Busy)
+    );
+    assert_eq!(task, Resident::Runnable);
+    let reply = Message::new(6, 14);
+    mailbox.complete(7, reply).unwrap();
+    task.freeze(task.blockers(&mailbox, false, false)).unwrap();
+    assert!(matches!(task, Resident::Frozen(_)));
+    task.thaw();
+    assert_eq!(task, Resident::Runnable);
+    assert_eq!(mailbox.result(), Ok(reply));
+}
+
+#[test]
+fn freeze_restores_masks_and_absolute_deadlines_without_rearming() {
+    for original in [
+        Resident::WaitingNotification {
+            object: 12,
+            mask: 1 << 7,
+            deadline: 900,
+        },
+        Resident::WaitingNotification {
+            object: 15,
+            mask: 0xff,
+            deadline: 0,
+        },
+        Resident::Sleeping {
+            deadline: 42,
+            wake_on_ipc: true,
+        },
+    ] {
+        let mut task = original;
+        task.freeze(0).unwrap();
+        task.freeze(0).unwrap();
+        assert!(matches!(task, Resident::Frozen(_)));
+        task.thaw();
+        task.thaw();
+        assert_eq!(task, original);
+    }
+    let mut exited = Resident::Exited;
+    exited.thaw();
+    assert_eq!(exited.freeze(0), Err(Status::NotFound));
+}
+
+#[test]
+fn device_owners_and_running_cores_cannot_be_acknowledged_as_stopped() {
+    for cpu in 0..2 {
+        let mut task = Resident::Running { cpu };
+        assert_eq!(
+            task.freeze(task.blockers(&ReplySlot::Idle, false, false)),
+            Err(Status::Busy)
+        );
+        assert_eq!(task, Resident::Running { cpu });
+    }
+    let mut table = CapabilityTable::new();
+    let mut task = Resident::Runnable;
+    for kind in [
+        ObjectType::DmaDomain,
+        ObjectType::MmioRegion,
+        ObjectType::Irq,
+        ObjectType::NetworkDevice,
+    ] {
+        let lease = table.insert_root(44, kind, Rights::READ).unwrap();
+        let occupied = table
+            .capabilities()
+            .any(|c| exclusive_device(c.object_type));
+        assert_eq!(
+            task.freeze(task.blockers(&ReplySlot::Idle, false, occupied)),
+            Err(Status::Busy)
+        );
+        table.delete(lease).unwrap();
+    }
+    let occupied = table
+        .capabilities()
+        .any(|c| exclusive_device(c.object_type));
+    task.freeze(task.blockers(&ReplySlot::Idle, false, occupied))
+        .unwrap();
+    assert!(matches!(task, Resident::Frozen(_)));
+}
 
 fn rights(bits: &[Rights]) -> Rights {
     Rights(bits.iter().fold(0, |value, right| value | right.0))

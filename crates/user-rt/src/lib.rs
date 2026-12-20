@@ -2,6 +2,7 @@
 
 pub mod gui_events;
 
+use core::sync::atomic::{AtomicBool, Ordering};
 use microsystem_abi::{
     CapHandle, Message, ObjectType, Rights, Status, Syscall, SystemControlOperation, SystemStats,
 };
@@ -804,8 +805,32 @@ pub fn system_stats(info: CapHandle, output: &mut SystemStats) -> Result<(), Sta
     })
 }
 
+// windowd submits synchronously. A mode change and the next present must
+// agree even for rectangles that fit both orientations.
+static GUI_LANDSCAPE: AtomicBool = AtomicBool::new(false);
+
+/// Present a completely redrawn frame in the requested mobile orientation.
+/// Only windowd can switch the scanout. On restart use this for the first
+/// frame as the previous instance may have left the device in landscape.
+pub fn gui_rotate(region: CapHandle, landscape: bool) -> Result<(), Status> {
+    status(unsafe {
+        syscall(
+            Syscall::GuiRotate,
+            [region.0 as u64, landscape as u64, 0, 0, 0, 0],
+        )
+    })?;
+    GUI_LANDSCAPE.store(landscape, Ordering::Release);
+    Ok(())
+}
+
 pub fn gui_present(region: CapHandle) -> Result<(), Status> {
-    status(unsafe { syscall(Syscall::GuiPresent, [region.0 as u64, 0, 0, 0, 0, 0]) })
+    let orientation = GUI_LANDSCAPE.load(Ordering::Acquire) as u64;
+    status(unsafe {
+        syscall(
+            Syscall::GuiPresent,
+            [region.0 as u64, 0, 0, 0, 0, orientation],
+        )
+    })
 }
 
 pub fn gui_present_rect(region: CapHandle, rect: microsystem_abi::gui::Rect) -> Result<(), Status> {
@@ -821,7 +846,7 @@ pub fn gui_present_rect(region: CapHandle, rect: microsystem_abi::gui::Rect) -> 
                 rect.y as u64,
                 rect.width as u64,
                 rect.height as u64,
-                0,
+                GUI_LANDSCAPE.load(Ordering::Acquire) as u64,
             ],
         )
     })
@@ -1240,6 +1265,30 @@ pub fn ipc_try_call(endpoint: CapHandle, request: &Message) -> Result<(), Status
             ],
         )
     })
+}
+
+/// Busy means no freeze was recorded. Retry after letting outstanding IPC finish.
+/// Reclaim requires a frozen session and returns its final pre-exit accounting.
+pub fn mobile_task(
+    pid: u64,
+    token: u64,
+    op: microsystem_abi::mobile_task::Operation,
+) -> Result<microsystem_abi::mobile_task::InfoV1, Status> {
+    let mut info = microsystem_abi::mobile_task::InfoV1::default();
+    status(unsafe {
+        syscall(
+            Syscall::MobileTask,
+            [
+                pid,
+                token,
+                op as u64,
+                &mut info as *mut _ as u64,
+                core::mem::size_of_val(&info) as u64,
+                0,
+            ],
+        )
+    })?;
+    Ok(info)
 }
 
 pub fn service_status(pid: u64, info: &mut microsystem_abi::service::InfoV1) -> Result<(), Status> {

@@ -1,0 +1,61 @@
+--!mica 1
+--!allow gui.window
+
+local gui = require("gui")
+local string = require("string")
+local bytes = require("bytes")
+local app, err = gui.window {title = "便签", x = 0, y = 32, width = 360, height = 744}
+if not app then error(err.message) end
+
+-- Keep a zero-based caret between Unicode scalars. A rejected edit must
+-- preserve both the previous text and the insertion point.
+local text = ""
+local caret = 0
+while true do
+    local action, value, first, last = _gui_mobile_next(app, text)
+    if action == "close" then
+        app:close()
+        break
+    end
+    local result = 0
+    if action == "backspace" and first ~= nil then
+        action = "insert"
+        value = ""
+    end
+    if action == "load" or action == "insert" then
+        local candidate = value
+        local next_caret = string.len(value)
+        if action == "insert" then
+            if first == nil then
+                first = caret
+                last = caret
+            end
+            candidate = string.sub(text, 1, first) + value + string.sub(text, last + 1)
+            next_caret = first + next_caret
+        end
+        if bytes.len(bytes.from_string(candidate)) > 16384 then
+            result = 1
+        elseif string.len(candidate) - string.len(string.replace(candidate, "\n", "")) >= 32 then
+            result = 2
+        else
+            text = candidate
+            caret = next_caret
+        end
+    elseif action == "backspace" then
+        if caret > 0 then
+            text = string.sub(text, 1, caret - 1) + string.sub(text, caret + 1)
+            caret = caret - 1
+        end
+    elseif action == "left" then
+        if caret > 0 then caret = caret - 1 end
+    elseif action == "right" then
+        if caret < string.len(text) then caret = caret + 1 end
+    elseif action == "seek" then
+        caret = value
+    elseif action == "too_long" then
+        result = 1
+    else
+        result = 3
+    end
+    _gui_mobile_reply(app, text, caret, result)
+end

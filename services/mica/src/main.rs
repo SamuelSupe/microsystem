@@ -1686,6 +1686,12 @@ pub extern "C" fn _start(
         launcher_policy
     };
     let gui_session = header.flags & script::FLAG_GUI_SESSION != 0;
+    let managed = gui_session
+        && microsystem_abi::gui::MOBILE
+        && matches!(
+            path.as_str(),
+            "/.system/managed/1.mica" | "/.system/managed/2.mica"
+        );
     if gui_session {
         if header.mode != script::MODE_FILE
             || !host.permissions.allows_unscoped("gui", Access::Window)
@@ -1695,7 +1701,7 @@ pub extern "C" fn _start(
             unsafe { (*base.cast::<script::SessionHeaderV1>()).exit_status = 1 };
             microsystem_user_rt::exit(1);
         }
-        host.gui = match gui::GuiHost::new(CapHandle(notification as u32)) {
+        host.gui = match gui::GuiHost::new(CapHandle(notification as u32), managed) {
             Ok(gui) => Some(gui),
             Err(_) => {
                 host.output
@@ -1705,7 +1711,9 @@ pub extern "C" fn _start(
             }
         };
     }
-    let compiled = if gui_session {
+    let compiled = if managed {
+        compile_with_prelude(include_str!("gui/app.mica"), source)
+    } else if gui_session {
         compile_with_prelude(gui::PRELUDE, source)
     } else {
         compile(source)

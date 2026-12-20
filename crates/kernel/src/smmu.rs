@@ -1,5 +1,6 @@
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use microsystem_abi::gui::FRAMEBUFFER_PAGES;
 
 const STREAM_ENTRIES: usize = 65536;
 const STREAM_BUSES: usize = 8;
@@ -15,12 +16,17 @@ const CMDQ_OP_TLBI_NH_VA: u64 = 0x12;
 const CMDQ_OP_SYNC: u64 = 0x46;
 const CMDQ_OP_CFGI_STE: u64 = 0x03;
 pub const GUI_IOVA: u64 = 0x0020_0000;
-pub const GUI_QUEUE_IOVA: u64 = 0x0050_0000;
-pub const KEYBOARD_QUEUE_IOVA: u64 = 0x0050_1000;
-pub const TABLET_QUEUE_IOVA: u64 = 0x0050_2000;
-pub const NET_RX_QUEUE_IOVA: u64 = 0x0050_3000;
-pub const NET_TX_QUEUE_IOVA: u64 = 0x0050_4000;
-pub const RNG_QUEUE_IOVA: u64 = 0x0050_5000;
+// Keep the original queue offsets on desktop. The 2x portrait framebuffer
+// crosses the old queue page, so move the queues one L3 table higher.
+const GUI_QUEUE_PAGE: usize = if FRAMEBUFFER_PAGES <= 768 { 768 } else { 1280 };
+const _: () = assert!(FRAMEBUFFER_PAGES as usize <= GUI_QUEUE_PAGE);
+pub const GUI_QUEUE_IOVA: u64 = GUI_IOVA + GUI_QUEUE_PAGE as u64 * 4096;
+pub const KEYBOARD_QUEUE_IOVA: u64 = GUI_QUEUE_IOVA + 0x1000;
+pub const TABLET_QUEUE_IOVA: u64 = GUI_QUEUE_IOVA + 0x2000;
+pub const NET_RX_QUEUE_IOVA: u64 = GUI_QUEUE_IOVA + 0x3000;
+pub const NET_TX_QUEUE_IOVA: u64 = GUI_QUEUE_IOVA + 0x4000;
+pub const RNG_QUEUE_IOVA: u64 = GUI_QUEUE_IOVA + 0x5000;
+const GUI_TABLES: usize = ((RNG_QUEUE_IOVA - GUI_IOVA) / (512 * 4096)) as usize + 1;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Error {
@@ -58,7 +64,7 @@ struct DomainTables {
     level1: [u64; 512],
     level2: [u64; 512],
     level3: [u64; 512],
-    gui_level3: [[u64; 512]; 2],
+    gui_level3: [[u64; 512]; GUI_TABLES],
 }
 
 const EMPTY_DOMAIN: DomainTables = DomainTables {
@@ -66,7 +72,7 @@ const EMPTY_DOMAIN: DomainTables = DomainTables {
     level1: [0; 512],
     level2: [0; 512],
     level3: [0; 512],
-    gui_level3: [[0; 512]; 2],
+    gui_level3: [[0; 512]; GUI_TABLES],
 };
 
 #[repr(C, align(16384))]
@@ -196,7 +202,10 @@ pub fn map_gui_pages(
     pages: usize,
     queue_physical: u64,
 ) -> Result<(), Error> {
-    if physical_base & 0xfff != 0 || queue_physical & 0xfff != 0 || pages == 0 || pages > 768 {
+    if physical_base & 0xfff != 0
+        || queue_physical & 0xfff != 0
+        || pages != FRAMEBUFFER_PAGES as usize
+    {
         return Err(Error::Address);
     }
     if ACTIVE_BASE.load(Ordering::Acquire) == 0 {
@@ -210,7 +219,7 @@ pub fn map_gui_pages(
         let index = page % 512;
         gui[table][index] = (physical_base + page as u64 * 4096) | 3 | (1 << 10);
     }
-    gui[1][256] = queue_physical | 3 | (1 << 10);
+    gui[GUI_QUEUE_PAGE / 512][GUI_QUEUE_PAGE % 512] = queue_physical | 3 | (1 << 10);
     crate::arch::dma_write_barrier();
     Ok(())
 }
@@ -229,7 +238,7 @@ pub fn map_gui_aux_page(stream_id: u32, iova: u64, physical: u64) -> Result<(), 
     }
     let table = ((iova - GUI_IOVA) / (512 * 4096)) as usize;
     let index = ((iova >> 12) & 0x1ff) as usize;
-    if table >= 2 {
+    if table >= GUI_TABLES {
         return Err(Error::Address);
     }
     let base = ACTIVE_BASE.load(Ordering::Acquire);
@@ -437,18 +446,15 @@ fn ensure_domain(tables: &mut Tables, stream_id: u32) -> Result<usize, Error> {
     let level1_physical = physical(domain.level1.as_mut_ptr())?;
     let level2_physical = physical(domain.level2.as_mut_ptr())?;
     let level3_physical = physical(domain.level3.as_mut_ptr())?;
-    let gui_physical = [
-        physical(domain.gui_level3[0].as_mut_ptr())?,
-        physical(domain.gui_level3[1].as_mut_ptr())?,
-    ];
     domain.context[0] = (25u32 | (1 << 30) | (1 << 31)) as u64
         | (((4u32 | (1 << 9) | (1 << 13) | (1 << 14)) as u64) << 32)
         | ((index as u64 + 1) << 48);
     domain.context[1] = level1_physical & !0xf;
     domain.level1[0] = level2_physical | 3;
     domain.level2[0] = level3_physical | 3;
-    domain.level2[1] = gui_physical[0] | 3;
-    domain.level2[2] = gui_physical[1] | 3;
+    for (offset, table) in domain.gui_level3.iter_mut().enumerate() {
+        domain.level2[(GUI_IOVA >> 21) as usize + offset] = physical(table.as_mut_ptr())? | 3;
+    }
     tables.streams[index] = stream_id;
     tables.domain_count += 1;
     Ok(index)

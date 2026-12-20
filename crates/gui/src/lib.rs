@@ -12,7 +12,7 @@ pub const TASKBAR_HEIGHT: i32 = gui::DOCK_HEIGHT as i32;
 pub const MIN_WIDTH: i32 = 180;
 pub const MIN_HEIGHT: i32 = 120;
 pub const DESKTOP_ICON_SIZE: i32 = 64;
-pub const DESKTOP_ICON_TOP: i32 = gui::HEIGHT as i32 - TASKBAR_HEIGHT + 8;
+pub const DESKTOP_ICON_TOP: i32 = gui::LOGICAL_HEIGHT as i32 - TASKBAR_HEIGHT + 8;
 
 #[derive(Clone, Copy)]
 pub struct DesktopIcon {
@@ -247,11 +247,11 @@ impl Desktop {
         let width = original
             .width
             .saturating_add_signed(pointer.0.saturating_sub(start.0))
-            .min(gui::WIDTH.saturating_sub(original.x as u32));
+            .min(gui::WORK_AREA.width.saturating_sub(original.x as u32));
         let height = original
             .height
             .saturating_add_signed(pointer.1.saturating_sub(start.1))
-            .min((gui::HEIGHT - gui::DOCK_HEIGHT).saturating_sub(original.y as u32));
+            .min((gui::LOGICAL_HEIGHT - gui::DOCK_HEIGHT).saturating_sub(original.y as u32));
         self.resize_window(id, width, height)
     }
 
@@ -453,7 +453,10 @@ pub fn replace_display_list(current: &mut [u8], candidate: &[u8]) -> Result<usiz
 }
 
 fn valid_rect(rect: gui::Rect) -> bool {
-    rect.width > 0 && rect.height > 0 && rect.width <= gui::WIDTH && rect.height <= gui::HEIGHT
+    rect.width > 0
+        && rect.height > 0
+        && rect.width <= gui::LOGICAL_WIDTH
+        && rect.height <= gui::LOGICAL_HEIGHT
 }
 
 fn utf8_prefix_len(bytes: &[u8], limit: usize) -> usize {
@@ -465,12 +468,14 @@ fn utf8_prefix_len(bytes: &[u8], limit: usize) -> usize {
 }
 
 fn clamp_rect(mut rect: gui::Rect) -> gui::Rect {
-    rect.width = rect.width.clamp(MIN_WIDTH as u32, gui::WIDTH);
+    rect.width = rect.width.clamp(MIN_WIDTH as u32, gui::WORK_AREA.width);
     rect.height = rect.height.clamp(MIN_HEIGHT as u32, gui::WORK_AREA.height);
-    rect.x = rect.x.clamp(0, gui::WIDTH as i32 - rect.width as i32);
+    rect.x = rect
+        .x
+        .clamp(0, gui::WORK_AREA.width as i32 - rect.width as i32);
     rect.y = rect.y.clamp(
         gui::WORK_AREA.y,
-        gui::HEIGHT as i32 - TASKBAR_HEIGHT - rect.height as i32,
+        gui::LOGICAL_HEIGHT as i32 - TASKBAR_HEIGHT - rect.height as i32,
     );
     rect
 }

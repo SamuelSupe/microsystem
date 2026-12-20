@@ -1,0 +1,34 @@
+--!mica 1
+--!allow gui.window
+
+local gui = require("gui")
+local string = require("string")
+local bytes = require("bytes")
+local app, err = gui.window {title = "文件预览", x = 0, y = 32, width = 360, height = 744}
+if not app then error(err.message) end
+
+-- A reader owns a bounded snapshot of the last committed revision. Tapping
+-- the text sets a reading position. Editing commands cannot change this copy.
+local text = ""
+local position = 0
+while true do
+    local action, value = _gui_mobile_next(app, text)
+    if action == "close" then
+        app:close()
+        break
+    end
+    local result = 0
+    if action == "load" and bytes.len(bytes.from_string(value)) <= 4096 then
+        text = value
+        position = 0
+    elseif action == "seek" and value >= 0 and value <= string.len(text) then
+        position = value
+    elseif action == "left" then
+        if position > 0 then position = position - 1 end
+    elseif action == "right" then
+        if position < string.len(text) then position = position + 1 end
+    else
+        result = 3
+    end
+    _gui_mobile_reply(app, text, position, result)
+end
