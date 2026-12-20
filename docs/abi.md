@@ -61,6 +61,8 @@ IpcPeer         45  PID of the caller awaiting the current task's IPC reply
 IpcTryRecv      46  take one queued request on a readable owned endpoint
 SleepUntil      47  suspend the calling task until an absolute monotonic deadline
 NotificationWaitMasked 48  wait for matching bits on a readable notification
+GuiRotate              49  select a mobile orientation and present the full frame
+MobileTask             50  inspect, freeze, thaw or reclaim a mobile GUI client
 ```
 
 The earlier syscall range includes `ClockNow=18`, `ThreadStart=13`,
@@ -431,6 +433,79 @@ receives the command frame, event frame and dedicated endpoint above. No Mica
 session receives `NETWORK_DEVICE`, MMIO, block, IRQ, framebuffer, GPU BAR or
 input-device capabilities. MFS/Shell payload and SSH payload frames are
 separate from block DMA frames.
+
+## Mobile profile
+
+`MICROSYSTEM_MOBILE=1` or `2` selects an AArch64 build at 360×800 or
+720×1600. `gui::DISPLAY.oriented(true)` swaps physical width and height,
+recomputing XRGB8888 stride without changing page count. Logical dimensions
+are 360×800 or 800×360. The mobile GUI pool holds 1,792 pages. Active service
+slots are 0, 5, 1, 2, 3, 12, 4, 11 and 6.
+
+Only windowd may present a readable framebuffer region of the configured
+size. Syscall 49 takes `[region, landscape, 0, 0, 0, 0]` and synchronously
+presents a completely redrawn frame. Landscape is 0 or 1. Desktop returns
+`NotSupported`. On mobile, syscall 25 takes
+`[region, x, y, width, height, landscape]`. The four rectangle fields are
+physical pixels, all zero for a full frame. Wrong orientation, malformed
+rectangles, overflow and out-of-bounds updates return `Invalid`. The desktop
+presentation contract is unchanged. The runtime remembers orientation only
+after a successful mode change. The first mobile frame sets the mode even
+after a windowd restart.
+
+The bundled Editor and Reader have separate GUI sessions. Private event
+`MobileEdit=10` carries verb, operand, sequence, selection start, selection
+end and zero. Byte offsets must fall on UTF-8 boundaries. For replacement
+or deletion the host converts the half-open selection to scalar offsets for
+Mica. Reply `MobileNote=14` carries window ID, byte count, byte offset of
+the caret, sequence, result and zero. Each exchange owns one command payload.
+Reader replies must preserve the supplied snapshot. Neither script has a
+document path capability.
+
+On the mobile windowd endpoint, filesystem operations `0x110..0x114`
+list IDs, read a note, save a note, get preferences and set preferences.
+Operations `0x115..0x117` read, save and clear the private draft. Request
+words 0–4 contain ID, base version, byte offset, total length and user epoch.
+Draft word 5 packs cursor bytes in the low 32 bits and scroll row in the
+high 32 bits. Read replies carry document ID and packed position in words
+3–4. Word 5 of the reply carries status. Preferences use bits 0–5 for
+Chinese input, reduced motion, three-button navigation, large text, muted
+Notes and muted Files. The otherwise unused terminal page carries up to
+4 KiB at a time. Saves publish only after the final chunk, atomic replacement
+and synchronization. See the [interaction guide](mobile-0.2.md) for limits,
+recovery and compatibility.
+
+Mobile 0.3 adds managed applications `Capture=6` and `Review=7`. They receive
+`MobileEdit` with words [verb, input bytes, sequence, 0, 0, 0] for start (20),
+import (21) or export (22). The `MobileNote` reply is [window ID, data bytes,
+view bytes, sequence, result, 0]. The command buffer concatenates UTF-8 data
+(up to 4,096 bytes) and view text (up to 512). Export data is a proposed
+replacement. Only system UI may confirm the write. See [Mica SDK 1](mobile-sdk.md).
+
+The mobile filesystem broker uses `0x120..0x12c` for info, stage, rollback,
+abort, uninstall, start, confirm, private save, grant, revoke, read, write
+and inspect, in that order. Requests carry [slot, token, PID, argument,
+user epoch, metadata]. Replies carry [bytes, version, rights, schema, extra,
+status]. The first preferences request from a new windowd sets word 5 to
+`NEW_SHELL` to discard transient grants and trials. MFS verifies the package
+again at staging, binds the script to the kernel peer at launch, and checks
+the user epoch and live session at each access. Grants specify one document
+and mode. Writes also check the base revision. See the [0.3 guide](mobile-0.3.md)
+for the supported policy and restart behavior.
+
+Mobile 0.4 reserves syscall 50 for mobile windowd. Arguments are
+`[pid, launch_token, operation, info_ptr, 56, 0]`. Init passes the nonzero
+registration token in `ThreadLaunchV2.arguments[0]` to bind a dynamic GUI
+client to a specific launch. Operations 0 through 3 inspect, freeze, thaw
+and reclaim. The 56-byte `InfoV1` reports state, blockers, memory and
+scheduler counters. A busy freeze returns `Busy` without claiming success.
+Reclaim requires a frozen client. See the [freeze contract](mobile-freeze.md)
+for pending IPC, expiry and PID reuse. Desktop builds return `NotSupported`.
+
+The mobile broker accepts `SUSPEND_SYNC` (0x118) from windowd under the
+current operator epoch. It acknowledges only after MFS sync succeeds.
+Windowd waits for pending work before issuing the barrier. An error or
+preparation timeout cancels suspend. A late reply cannot darken the screen.
 
 ## GUI protocol 6
 

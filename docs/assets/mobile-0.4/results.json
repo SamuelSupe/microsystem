@@ -1,0 +1,3031 @@
+{
+  "version": "0.4",
+  "base": "95a32f7",
+  "candidate": "d9ae739",
+  "environment": "OrbStack Ubuntu, virt-7.2, cortex-a72, 2 vCPU, 256 MiB, TCG multi, writeback",
+  "archive_sha256": "072ffc02872292e86d7ab79cfc5dfef8ddcac1143a027e7a7a09a792cabd5c91",
+  "samples": {
+    "edit-1-home.png": "a4e1eee3de2c9dec814a37b4dc3d9f64ab923d4350d0d40606980aaeac2dc8b3",
+    "edit-1-keyboard.png": "15d336d8c305e9b44ad46e7d41b1b4e5ecd2201eed251e976632bbc8e0e45e04",
+    "energy-delivery.png": "b618754e6baa35c8fc48d0e3b2c0533bef632165c338bfa39b58923266491c03",
+    "energy-landscape.png": "87b8f7d0f9f41cb51d95962ade0895fa6d9605574fb150dee773ef0251b11594",
+    "energy-offline.png": "5b9ffc6cd795343607bd253f4a5975b584b5082e1c2ea4f511dc7dad64c0e48a",
+    "energy-progress.png": "5b919d7f6687a1e387b84fd07adb05060cce814b289c3f14e5743bab87126a88",
+    "managed-catalog.png": "3945635712922fc8edb71d3ea7e7ea80ec0f8bf93e8ea8a2890525e37ae859f1",
+    "resource-frozen.png": "f9f361f4cf4b69217102a489899e4735046e7babefe7f0a70939461a46573b8d",
+    "resource-reclaimed.png": "a61eacb59612ec79c200f759bf1305c2cbe8c3d65756873f36fc8a07aa1b7ba5"
+  },
+  "unit_profiles": [
+    "profile default passed 162 failed 0 ignored 0",
+    "profile 1 passed 162 failed 0 ignored 0",
+    "profile 2 passed 162 failed 0 ignored 0"
+  ],
+  "acceptance": {
+    "counts": {
+      "start": 1,
+      "boot": 71,
+      "capture": 97,
+      "readback": 119,
+      "fsck": 87,
+      "edit_reboot": 1,
+      "restart": 9,
+      "restart_draft": 3,
+      "interactions": 1,
+      "cross_page_document": 1,
+      "identity": 1,
+      "save_rejected": 2,
+      "save_timeout": 1,
+      "disk_injection": 1,
+      "disk_recovery": 4,
+      "task_sample": 10,
+      "task_cycles": 1,
+      "endpoint_reuse": 1,
+      "rotation": 1,
+      "draft": 1,
+      "draft_published": 1,
+      "draft_conflict": 1,
+      "notification_limit": 1,
+      "document_grants": 1,
+      "update_transaction": 1,
+      "package_lifecycle": 1,
+      "uninstall": 1,
+      "review_lifecycle": 1,
+      "package_recovery": 4,
+      "package_rejected": 2,
+      "private_storage_full": 1,
+      "frozen_task": 1,
+      "memory_pressure": 1,
+      "unsafe_checkpoint": 1,
+      "power_recovery": 1,
+      "leased_transfer": 1,
+      "update_start": 1,
+      "update_rejected": 1,
+      "update_interrupted": 3,
+      "update_selection": 10,
+      "update_healthy": 8,
+      "update_trial_cut": 2,
+      "update_late_confirmation": 1,
+      "update_rollback": 1,
+      "update_commit": 1,
+      "update_recovery_required": 1,
+      "update_complete": 1,
+      "complete": 1
+    },
+    "report_sha256": "e03ca72b17f91d05cfa6a2199055e7c12657f8f43ecc63675297cc32a1c2e85a",
+    "report": [
+      {
+        "phase": "start",
+        "scale": 2,
+        "quick": false,
+        "perf": false,
+        "interaction_only": false,
+        "platform_only": false,
+        "resources_only": false,
+        "power_only": false,
+        "update_only": false,
+        "soak": false,
+        "kernel_sha256": "63221cc2dc4946af55c34167e97e97210a05dfb6a405ad075851a782ba5119a9",
+        "seed_sha256": "c87ed7a59c026f8b0a09f096026bee5c18e4722d731db77e6010d38a9c8be82c",
+        "qemu": "QEMU emulator version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7)"
+      },
+      {
+        "phase": "edit_reboot",
+        "cold_start_seconds": {
+          "n": 10,
+          "median": 3.703,
+          "p95": 5.6258,
+          "maximum": 5.6258
+        },
+        "samples": [
+          2.8398,
+          2.6307,
+          1.8835,
+          4.2532,
+          3.7315,
+          5.0716,
+          3.6743,
+          5.5884,
+          3.3864,
+          5.6258
+        ]
+      },
+      {
+        "phase": "restart",
+        "service": "windowd",
+        "round": 1,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "windowd",
+        "round": 2,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "windowd",
+        "round": 3,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart_draft",
+        "service": "windowd",
+        "restored": true
+      },
+      {
+        "phase": "restart",
+        "service": "mfs",
+        "round": 1,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "mfs",
+        "round": 2,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "mfs",
+        "round": 3,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart_draft",
+        "service": "mfs",
+        "restored": true
+      },
+      {
+        "phase": "restart",
+        "service": "block",
+        "round": 1,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "block",
+        "round": 2,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "block",
+        "round": 3,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart_draft",
+        "service": "block",
+        "restored": true
+      },
+      {
+        "phase": "interactions",
+        "preferences_restored": true,
+        "three_button_navigation": true,
+        "duplicate_launch_merged": true,
+        "drag_moves": 24,
+        "cancelled_close": true,
+        "discarded_edit": true
+      },
+      {
+        "phase": "cross_page_document",
+        "bytes": 4500,
+        "preview_limit": 4096,
+        "reboot_revision": 8
+      },
+      {
+        "phase": "identity",
+        "revoked": true,
+        "reenabled": true,
+        "corrupt_account": "recovery"
+      },
+      {
+        "phase": "save_rejected",
+        "fault": "full",
+        "preserved_revision": 3
+      },
+      {
+        "phase": "save_rejected",
+        "fault": "sync-error",
+        "preserved_revision": 3
+      },
+      {
+        "phase": "save_timeout",
+        "seconds": 26.62,
+        "retry_revision": 5
+      },
+      {
+        "phase": "disk_injection",
+        "checkpoints": [
+          "records",
+          "data-flushed",
+          "superblock",
+          "published",
+          "records",
+          "data-flushed",
+          "superblock",
+          "published"
+        ],
+        "enospc": true,
+        "flush_error": true
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "records",
+        "final_revision": 3
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "data-flushed",
+        "final_revision": 3
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "superblock",
+        "final_revision": 3
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "published",
+        "final_revision": 3
+      },
+      {
+        "phase": "task_cycles",
+        "warmup": 10,
+        "rounds": 100,
+        "before": {
+          "free": 41149,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1048,
+          "ipc": 8680,
+          "ticks": [
+            1917,
+            1900
+          ]
+        },
+        "after": {
+          "free": 41149,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1048,
+          "ipc": 28085,
+          "ticks": [
+            17122,
+            17066
+          ]
+        }
+      },
+      {
+        "phase": "endpoint_reuse",
+        "reopened_revision": 2,
+        "reclaimed": true
+      },
+      {
+        "phase": "rotation",
+        "scale": 2,
+        "large": true,
+        "selection_replaced": true,
+        "stale_press_cancelled": true,
+        "external_keyboard": true,
+        "muted": [
+          "notes",
+          "files"
+        ]
+      },
+      {
+        "phase": "draft",
+        "revision": 2,
+        "notifications": [
+          "preview",
+          "editor"
+        ],
+        "restored": true,
+        "enospc_retried": true,
+        "independent_clients": true
+      },
+      {
+        "phase": "draft_published",
+        "revision": 2,
+        "recognized": true
+      },
+      {
+        "phase": "draft_conflict",
+        "original_revision": 2,
+        "copy_revision": 1,
+        "cancelled": true,
+        "discarded": true
+      },
+      {
+        "phase": "notification_limit",
+        "distinct": 6,
+        "retained": 5,
+        "oldest": 5,
+        "deduplicated": true,
+        "cleared": true
+      },
+      {
+        "phase": "document_grants",
+        "denied": true,
+        "once": true,
+        "foreground_reads": 2,
+        "explicit_revocation": true,
+        "lock_revocation": true,
+        "separate_apps": true
+      },
+      {
+        "phase": "update_transaction",
+        "trace": [
+          "records",
+          "data-flushed",
+          "superblock",
+          "published",
+          "records",
+          "data-flushed",
+          "superblock",
+          "published"
+        ]
+      },
+      {
+        "phase": "package_lifecycle",
+        "trial": true,
+        "permission_cancel": true,
+        "write_revision": 2,
+        "changed_private_data": true,
+        "rollback_restored": true,
+        "other_app_unchanged": true
+      },
+      {
+        "phase": "uninstall",
+        "isolated": true,
+        "clean_reinstall": true,
+        "user_document_retained": true
+      },
+      {
+        "phase": "review_lifecycle",
+        "migrated": true,
+        "write_revision": 2,
+        "rollback": true,
+        "uninstall": true
+      },
+      {
+        "phase": "package_recovery",
+        "stage": "records",
+        "version": 1,
+        "schema": 1,
+        "usable": true,
+        "private_data_restored": true
+      },
+      {
+        "phase": "package_recovery",
+        "stage": "data-flushed",
+        "version": 1,
+        "schema": 1,
+        "usable": true,
+        "private_data_restored": true
+      },
+      {
+        "phase": "package_recovery",
+        "stage": "superblock",
+        "version": 2,
+        "schema": 2,
+        "usable": true,
+        "private_data_restored": true
+      },
+      {
+        "phase": "package_recovery",
+        "stage": "published",
+        "version": 2,
+        "schema": 2,
+        "usable": true,
+        "private_data_restored": true
+      },
+      {
+        "phase": "package_rejected",
+        "reason": "tampered",
+        "old_version_usable": true
+      },
+      {
+        "phase": "package_rejected",
+        "reason": "trial-failure",
+        "old_version_usable": true
+      },
+      {
+        "phase": "private_storage_full",
+        "recovered": true
+      },
+      {
+        "phase": "frozen_task",
+        "seconds": 60.061,
+        "before": {
+          "pid": 14,
+          "dispatches": 16,
+          "ticks": 6,
+          "wakeups": 9,
+          "anonymous": 27,
+          "shared": 33,
+          "gui": 17,
+          "free": 41089
+        },
+        "after": {
+          "pid": 14,
+          "dispatches": 16,
+          "ticks": 6,
+          "wakeups": 9,
+          "anonymous": 27,
+          "shared": 33,
+          "gui": 17,
+          "free": 41089
+        },
+        "ipc_delta": 11227
+      },
+      {
+        "phase": "memory_pressure",
+        "pages_returned": 60,
+        "draft_caret_preserved": true,
+        "lru": [
+          "notes",
+          "files"
+        ],
+        "expired": "files",
+        "final_revision": 2
+      },
+      {
+        "phase": "unsafe_checkpoint",
+        "reclaimed": false,
+        "suspend_blocked": true,
+        "recovered_revision": 3
+      },
+      {
+        "phase": "power_recovery",
+        "interrupted": true,
+        "failed_device": "transport",
+        "recovered": true,
+        "screen_off_flushes": 0,
+        "suspend_flushes": 0,
+        "wake": [
+          "touch",
+          "key"
+        ],
+        "locked": true
+      },
+      {
+        "phase": "leased_transfer",
+        "byte_count": 24576,
+        "retries": 1,
+        "completed": 1,
+        "duplicate_rejected": 2,
+        "stopped": 2,
+        "expired": 3
+      },
+      {
+        "phase": "update_start",
+        "previous_kernel": "63221cc2dc4946af55c34167e97e97210a05dfb6a405ad075851a782ba5119a9",
+        "candidate_kernel": "63221cc2dc4946af55c34167e97e97210a05dfb6a405ad075851a782ba5119a9",
+        "baseline_seed": "c87ed7a59c026f8b0a09f096026bee5c18e4722d731db77e6010d38a9c8be82c",
+        "different_kernels": false,
+        "attempts_per_phase": 2
+      },
+      {
+        "phase": "update_rejected",
+        "downgrade": true,
+        "layout": true,
+        "digest": true
+      },
+      {
+        "phase": "update_late_confirmation",
+        "rejected": true,
+        "generation": 7
+      },
+      {
+        "phase": "update_rollback",
+        "restored_slot": "A",
+        "attempts": 2,
+        "data_unchanged": true
+      },
+      {
+        "phase": "update_commit",
+        "selected": "B",
+        "version": 4,
+        "reboot_readback": true
+      },
+      {
+        "phase": "update_recovery_required",
+        "cause": "damaged-control"
+      },
+      {
+        "phase": "update_complete",
+        "result": "pass",
+        "sources_unchanged": true
+      },
+      {
+        "phase": "complete",
+        "result": "pass",
+        "quick": false,
+        "perf": false
+      }
+    ],
+    "cold_boot": {
+      "first_frame_seconds": {
+        "n": 10,
+        "median": 3.5148,
+        "p95": 5.4483,
+        "maximum": 5.4483
+      },
+      "online_seconds": {
+        "n": 10,
+        "median": 3.5213,
+        "p95": 5.4515,
+        "maximum": 5.4515
+      },
+      "unlocked_seconds": {
+        "n": 10,
+        "median": 3.7029,
+        "p95": 5.6258,
+        "maximum": 5.6258
+      }
+    }
+  },
+  "scale1": {
+    "counts": {
+      "start": 1,
+      "boot": 71,
+      "capture": 97,
+      "readback": 119,
+      "fsck": 87,
+      "edit_reboot": 1,
+      "restart": 9,
+      "restart_draft": 3,
+      "interactions": 1,
+      "cross_page_document": 1,
+      "identity": 1,
+      "save_rejected": 2,
+      "save_timeout": 1,
+      "disk_injection": 1,
+      "disk_recovery": 4,
+      "task_sample": 10,
+      "task_cycles": 1,
+      "endpoint_reuse": 1,
+      "rotation": 1,
+      "draft": 1,
+      "draft_published": 1,
+      "draft_conflict": 1,
+      "notification_limit": 1,
+      "document_grants": 1,
+      "update_transaction": 1,
+      "package_lifecycle": 1,
+      "uninstall": 1,
+      "review_lifecycle": 1,
+      "package_recovery": 4,
+      "package_rejected": 2,
+      "private_storage_full": 1,
+      "frozen_task": 1,
+      "memory_pressure": 1,
+      "unsafe_checkpoint": 1,
+      "power_recovery": 1,
+      "leased_transfer": 1,
+      "update_start": 1,
+      "update_rejected": 1,
+      "update_interrupted": 3,
+      "update_selection": 10,
+      "update_healthy": 8,
+      "update_trial_cut": 2,
+      "update_late_confirmation": 1,
+      "update_rollback": 1,
+      "update_commit": 1,
+      "update_recovery_required": 1,
+      "update_complete": 1,
+      "complete": 1
+    },
+    "report_sha256": "b2b01f9aff539814e9b2a5386c1abdce7dd460c7d91f95a0257d6261be012289",
+    "report": [
+      {
+        "phase": "start",
+        "scale": 1,
+        "quick": false,
+        "perf": false,
+        "interaction_only": false,
+        "platform_only": false,
+        "resources_only": false,
+        "power_only": false,
+        "update_only": false,
+        "soak": false,
+        "kernel_sha256": "d29804da3ede54e10621a9f566a40f59513d8f38dfea44c90ea3bb73fa0e407d",
+        "seed_sha256": "911f7114574ef8d57cb05916501448f83375232527e4d15040d14e718630ce97",
+        "qemu": "QEMU emulator version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7)"
+      },
+      {
+        "phase": "edit_reboot",
+        "cold_start_seconds": {
+          "n": 10,
+          "median": 3.379,
+          "p95": 6.2589,
+          "maximum": 6.2589
+        },
+        "samples": [
+          5.001,
+          6.2589,
+          3.7581,
+          3.2741,
+          2.6349,
+          1.8607,
+          4.6282,
+          3.1755,
+          3.4832,
+          2.1698
+        ]
+      },
+      {
+        "phase": "restart",
+        "service": "windowd",
+        "round": 1,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "windowd",
+        "round": 2,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "windowd",
+        "round": 3,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart_draft",
+        "service": "windowd",
+        "restored": true
+      },
+      {
+        "phase": "restart",
+        "service": "mfs",
+        "round": 1,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "mfs",
+        "round": 2,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "mfs",
+        "round": 3,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart_draft",
+        "service": "mfs",
+        "restored": true
+      },
+      {
+        "phase": "restart",
+        "service": "block",
+        "round": 1,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "block",
+        "round": 2,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart",
+        "service": "block",
+        "round": 3,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "restart_draft",
+        "service": "block",
+        "restored": true
+      },
+      {
+        "phase": "interactions",
+        "preferences_restored": true,
+        "three_button_navigation": true,
+        "duplicate_launch_merged": true,
+        "drag_moves": 24,
+        "cancelled_close": true,
+        "discarded_edit": true
+      },
+      {
+        "phase": "cross_page_document",
+        "bytes": 4500,
+        "preview_limit": 4096,
+        "reboot_revision": 8
+      },
+      {
+        "phase": "identity",
+        "revoked": true,
+        "reenabled": true,
+        "corrupt_account": "recovery"
+      },
+      {
+        "phase": "save_rejected",
+        "fault": "full",
+        "preserved_revision": 3
+      },
+      {
+        "phase": "save_rejected",
+        "fault": "sync-error",
+        "preserved_revision": 3
+      },
+      {
+        "phase": "save_timeout",
+        "seconds": 26.48,
+        "retry_revision": 5
+      },
+      {
+        "phase": "disk_injection",
+        "checkpoints": [
+          "records",
+          "data-flushed",
+          "superblock",
+          "published",
+          "records",
+          "data-flushed",
+          "superblock",
+          "published"
+        ],
+        "enospc": true,
+        "flush_error": true
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "records",
+        "final_revision": 3
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "data-flushed",
+        "final_revision": 3
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "superblock",
+        "final_revision": 3
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "published",
+        "final_revision": 3
+      },
+      {
+        "phase": "task_cycles",
+        "warmup": 10,
+        "rounds": 100,
+        "before": {
+          "free": 42852,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1029,
+          "ipc": 7990,
+          "ticks": [
+            2168,
+            2135
+          ]
+        },
+        "after": {
+          "free": 42852,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1029,
+          "ipc": 27384,
+          "ticks": [
+            16999,
+            16891
+          ]
+        }
+      },
+      {
+        "phase": "endpoint_reuse",
+        "reopened_revision": 2,
+        "reclaimed": true
+      },
+      {
+        "phase": "rotation",
+        "scale": 1,
+        "large": true,
+        "selection_replaced": true,
+        "stale_press_cancelled": true,
+        "external_keyboard": true,
+        "muted": [
+          "notes",
+          "files"
+        ]
+      },
+      {
+        "phase": "draft",
+        "revision": 2,
+        "notifications": [
+          "preview",
+          "editor"
+        ],
+        "restored": true,
+        "enospc_retried": true,
+        "independent_clients": true
+      },
+      {
+        "phase": "draft_published",
+        "revision": 2,
+        "recognized": true
+      },
+      {
+        "phase": "draft_conflict",
+        "original_revision": 2,
+        "copy_revision": 1,
+        "cancelled": true,
+        "discarded": true
+      },
+      {
+        "phase": "notification_limit",
+        "distinct": 6,
+        "retained": 5,
+        "oldest": 5,
+        "deduplicated": true,
+        "cleared": true
+      },
+      {
+        "phase": "document_grants",
+        "denied": true,
+        "once": true,
+        "foreground_reads": 2,
+        "explicit_revocation": true,
+        "lock_revocation": true,
+        "separate_apps": true
+      },
+      {
+        "phase": "update_transaction",
+        "trace": [
+          "records",
+          "data-flushed",
+          "superblock",
+          "published",
+          "records",
+          "data-flushed",
+          "superblock",
+          "published"
+        ]
+      },
+      {
+        "phase": "package_lifecycle",
+        "trial": true,
+        "permission_cancel": true,
+        "write_revision": 2,
+        "changed_private_data": true,
+        "rollback_restored": true,
+        "other_app_unchanged": true
+      },
+      {
+        "phase": "uninstall",
+        "isolated": true,
+        "clean_reinstall": true,
+        "user_document_retained": true
+      },
+      {
+        "phase": "review_lifecycle",
+        "migrated": true,
+        "write_revision": 2,
+        "rollback": true,
+        "uninstall": true
+      },
+      {
+        "phase": "package_recovery",
+        "stage": "records",
+        "version": 1,
+        "schema": 1,
+        "usable": true,
+        "private_data_restored": true
+      },
+      {
+        "phase": "package_recovery",
+        "stage": "data-flushed",
+        "version": 1,
+        "schema": 1,
+        "usable": true,
+        "private_data_restored": true
+      },
+      {
+        "phase": "package_recovery",
+        "stage": "superblock",
+        "version": 2,
+        "schema": 2,
+        "usable": true,
+        "private_data_restored": true
+      },
+      {
+        "phase": "package_recovery",
+        "stage": "published",
+        "version": 2,
+        "schema": 2,
+        "usable": true,
+        "private_data_restored": true
+      },
+      {
+        "phase": "package_rejected",
+        "reason": "tampered",
+        "old_version_usable": true
+      },
+      {
+        "phase": "package_rejected",
+        "reason": "trial-failure",
+        "old_version_usable": true
+      },
+      {
+        "phase": "private_storage_full",
+        "recovered": true
+      },
+      {
+        "phase": "frozen_task",
+        "seconds": 60.122,
+        "before": {
+          "pid": 14,
+          "dispatches": 14,
+          "ticks": 4,
+          "wakeups": 9,
+          "anonymous": 27,
+          "shared": 33,
+          "gui": 17,
+          "free": 42792
+        },
+        "after": {
+          "pid": 14,
+          "dispatches": 14,
+          "ticks": 4,
+          "wakeups": 9,
+          "anonymous": 27,
+          "shared": 33,
+          "gui": 17,
+          "free": 42792
+        },
+        "ipc_delta": 9740
+      },
+      {
+        "phase": "memory_pressure",
+        "pages_returned": 60,
+        "draft_caret_preserved": true,
+        "lru": [
+          "notes",
+          "files"
+        ],
+        "expired": "files",
+        "final_revision": 2
+      },
+      {
+        "phase": "unsafe_checkpoint",
+        "reclaimed": false,
+        "suspend_blocked": true,
+        "recovered_revision": 3
+      },
+      {
+        "phase": "power_recovery",
+        "interrupted": true,
+        "failed_device": "transport",
+        "recovered": true,
+        "screen_off_flushes": 0,
+        "suspend_flushes": 0,
+        "wake": [
+          "touch",
+          "key"
+        ],
+        "locked": true
+      },
+      {
+        "phase": "leased_transfer",
+        "byte_count": 24576,
+        "retries": 1,
+        "completed": 1,
+        "duplicate_rejected": 2,
+        "stopped": 2,
+        "expired": 3
+      },
+      {
+        "phase": "update_start",
+        "previous_kernel": "d29804da3ede54e10621a9f566a40f59513d8f38dfea44c90ea3bb73fa0e407d",
+        "candidate_kernel": "d29804da3ede54e10621a9f566a40f59513d8f38dfea44c90ea3bb73fa0e407d",
+        "baseline_seed": "911f7114574ef8d57cb05916501448f83375232527e4d15040d14e718630ce97",
+        "different_kernels": false,
+        "attempts_per_phase": 2
+      },
+      {
+        "phase": "update_rejected",
+        "downgrade": true,
+        "layout": true,
+        "digest": true
+      },
+      {
+        "phase": "update_late_confirmation",
+        "rejected": true,
+        "generation": 7
+      },
+      {
+        "phase": "update_rollback",
+        "restored_slot": "A",
+        "attempts": 2,
+        "data_unchanged": true
+      },
+      {
+        "phase": "update_commit",
+        "selected": "B",
+        "version": 4,
+        "reboot_readback": true
+      },
+      {
+        "phase": "update_recovery_required",
+        "cause": "damaged-control"
+      },
+      {
+        "phase": "update_complete",
+        "result": "pass",
+        "sources_unchanged": true
+      },
+      {
+        "phase": "complete",
+        "result": "pass",
+        "quick": false,
+        "perf": false
+      }
+    ],
+    "cold_boot": {
+      "first_frame_seconds": {
+        "n": 10,
+        "median": 3.1741,
+        "p95": 6.114,
+        "maximum": 6.114
+      },
+      "online_seconds": {
+        "n": 10,
+        "median": 3.1926,
+        "p95": 6.1141,
+        "maximum": 6.1141
+      },
+      "unlocked_seconds": {
+        "n": 10,
+        "median": 3.3786,
+        "p95": 6.2589,
+        "maximum": 6.2589
+      }
+    }
+  },
+  "migration": {
+    "counts": {
+      "source": 1,
+      "fsck": 7,
+      "boot": 5,
+      "readback": 11,
+      "capture": 17,
+      "retained": 4,
+      "legacy": 1,
+      "new_kernel": 1,
+      "frozen_reclaimed": 1,
+      "app_restored": 3,
+      "complete": 1
+    },
+    "report_sha256": "5e130de171a4fc6c4ffd99acc127e6d55848ffd5f47b1527091b37e7bdcef7ab",
+    "report": [
+      {
+        "phase": "source",
+        "version": "0.3",
+        "kernel": "02b43afee9f41fd7eccef26e52b9151aa8069fdda57e82191cb923ff7d794c50",
+        "seed": "d2c9478b3c5c6b355c252dad12a0309bdfbe6c9d02f287dece0e928674404fa3"
+      },
+      {
+        "phase": "retained",
+        "boot": "legacy-state",
+        "draft_bytes": 30,
+        "cursor": 27,
+        "large_font": true,
+        "draft_sha256": "90a363f8302f207674d405073a599433342c2f3b3a277203d66b24811fc2ce47"
+      },
+      {
+        "phase": "legacy",
+        "app": "org.microsystem.capture",
+        "version": 2,
+        "previous": 1,
+        "installed_preview": "731df9fc",
+        "draft_region": "14fc89a9",
+        "disk": "7154d1db3fe78ae9ac08ca511aa42af5d450434a0d1395c9cb26191b1008e461"
+      },
+      {
+        "phase": "new_kernel",
+        "version": "0.4",
+        "kernel": "63221cc2dc4946af55c34167e97e97210a05dfb6a405ad075851a782ba5119a9",
+        "disk": "7154d1db3fe78ae9ac08ca511aa42af5d450434a0d1395c9cb26191b1008e461"
+      },
+      {
+        "phase": "retained",
+        "boot": "upgraded",
+        "draft_bytes": 30,
+        "cursor": 27,
+        "large_font": true,
+        "draft_sha256": "90a363f8302f207674d405073a599433342c2f3b3a277203d66b24811fc2ce47"
+      },
+      {
+        "phase": "frozen_reclaimed",
+        "frozen": {
+          "pid": 14,
+          "dispatches": 26,
+          "ticks": 21,
+          "wakeups": 4,
+          "anonymous": 27,
+          "shared": 33,
+          "gui": 17,
+          "free": 41089
+        },
+        "released_pages": 60,
+        "registered_new_editor": true,
+        "original_editor_crc": "14fc89a9"
+      },
+      {
+        "phase": "app_restored",
+        "boot": "upgraded",
+        "slot": 1,
+        "version": 2,
+        "sdk_bytes": 27,
+        "preview_crc": "731df9fc"
+      },
+      {
+        "phase": "retained",
+        "boot": "upgraded",
+        "draft_bytes": 30,
+        "cursor": 27,
+        "large_font": true,
+        "draft_sha256": "90a363f8302f207674d405073a599433342c2f3b3a277203d66b24811fc2ce47"
+      },
+      {
+        "phase": "retained",
+        "boot": "restart",
+        "draft_bytes": 30,
+        "cursor": 27,
+        "large_font": true,
+        "draft_sha256": "90a363f8302f207674d405073a599433342c2f3b3a277203d66b24811fc2ce47"
+      },
+      {
+        "phase": "app_restored",
+        "boot": "restart",
+        "slot": 1,
+        "version": 2,
+        "sdk_bytes": 27,
+        "preview_crc": "731df9fc"
+      },
+      {
+        "phase": "app_restored",
+        "boot": "final",
+        "slot": 1,
+        "version": 1,
+        "sdk_bytes": 27,
+        "preview_crc": "731df9fc"
+      },
+      {
+        "phase": "complete",
+        "result": "pass",
+        "source_unchanged": true,
+        "migrated_revision": 2,
+        "final_revision": 3,
+        "final_text": "现场记录 A1已复核你x好",
+        "preserved_rollback": true,
+        "large": true,
+        "draft_cleared": true,
+        "final_disk": "c7503e5f79ecc1677cc433845baec565ff677071e10c4683fbeb9261d93c633f"
+      }
+    ]
+  },
+  "paired": {
+    "counts": {
+      "input": 2,
+      "boot": 20,
+      "fsck": 20,
+      "complete": 1
+    },
+    "report_sha256": "15820921d19016d3031ef480931352762e87842edeaf695e32e782e4103ca39a",
+    "report": [
+      {
+        "phase": "input",
+        "version": "0.3",
+        "kernel_sha256": "02b43afee9f41fd7eccef26e52b9151aa8069fdda57e82191cb923ff7d794c50",
+        "seed_sha256": "d2c9478b3c5c6b355c252dad12a0309bdfbe6c9d02f287dece0e928674404fa3"
+      },
+      {
+        "phase": "input",
+        "version": "0.4",
+        "kernel_sha256": "63221cc2dc4946af55c34167e97e97210a05dfb6a405ad075851a782ba5119a9",
+        "seed_sha256": "c87ed7a59c026f8b0a09f096026bee5c18e4722d731db77e6010d38a9c8be82c"
+      },
+      {
+        "phase": "complete",
+        "result": "pass"
+      }
+    ],
+    "boot_order": [
+      {
+        "phase": "boot",
+        "name": "boot-0.3-1",
+        "first_frame_seconds": 2.4847,
+        "online_seconds": 2.4959,
+        "ready_seconds": 2.5844,
+        "unlocked_seconds": 2.6296
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.4-1",
+        "first_frame_seconds": 2.8009,
+        "online_seconds": 2.801,
+        "ready_seconds": 2.8863,
+        "unlocked_seconds": 3.0772
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.4-2",
+        "first_frame_seconds": 2.671,
+        "online_seconds": 2.6711,
+        "ready_seconds": 2.7594,
+        "unlocked_seconds": 2.8551
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.3-2",
+        "first_frame_seconds": 2.2914,
+        "online_seconds": 2.3009,
+        "ready_seconds": 2.4243,
+        "unlocked_seconds": 2.4632
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.3-3",
+        "first_frame_seconds": 3.1861,
+        "online_seconds": 3.1861,
+        "ready_seconds": 3.2904,
+        "unlocked_seconds": 3.3584
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.4-3",
+        "first_frame_seconds": 6.2562,
+        "online_seconds": 6.2627,
+        "ready_seconds": 6.3435,
+        "unlocked_seconds": 6.5427
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.4-4",
+        "first_frame_seconds": 3.607,
+        "online_seconds": 3.6102,
+        "ready_seconds": 3.6919,
+        "unlocked_seconds": 3.755
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.3-4",
+        "first_frame_seconds": 4.3516,
+        "online_seconds": 4.3717,
+        "ready_seconds": 4.473,
+        "unlocked_seconds": 4.5402
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.3-5",
+        "first_frame_seconds": 5.2538,
+        "online_seconds": 5.261,
+        "ready_seconds": 5.3217,
+        "unlocked_seconds": 5.4607
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.4-5",
+        "first_frame_seconds": 4.2873,
+        "online_seconds": 4.3098,
+        "ready_seconds": 4.4474,
+        "unlocked_seconds": 4.5063
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.4-6",
+        "first_frame_seconds": 2.6102,
+        "online_seconds": 2.6326,
+        "ready_seconds": 2.6746,
+        "unlocked_seconds": 2.714
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.3-6",
+        "first_frame_seconds": 1.8538,
+        "online_seconds": 1.8538,
+        "ready_seconds": 1.9521,
+        "unlocked_seconds": 1.986
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.3-7",
+        "first_frame_seconds": 2.0681,
+        "online_seconds": 2.0681,
+        "ready_seconds": 2.1552,
+        "unlocked_seconds": 2.2147
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.4-7",
+        "first_frame_seconds": 2.6137,
+        "online_seconds": 2.6138,
+        "ready_seconds": 2.7191,
+        "unlocked_seconds": 2.7987
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.4-8",
+        "first_frame_seconds": 2.103,
+        "online_seconds": 2.1074,
+        "ready_seconds": 2.19,
+        "unlocked_seconds": 2.2575
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.3-8",
+        "first_frame_seconds": 2.4256,
+        "online_seconds": 2.4257,
+        "ready_seconds": 2.5273,
+        "unlocked_seconds": 2.6152
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.3-9",
+        "first_frame_seconds": 2.1962,
+        "online_seconds": 2.1963,
+        "ready_seconds": 2.2763,
+        "unlocked_seconds": 2.3141
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.4-9",
+        "first_frame_seconds": 2.2495,
+        "online_seconds": 2.2496,
+        "ready_seconds": 2.3593,
+        "unlocked_seconds": 2.4296
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.4-10",
+        "first_frame_seconds": 2.1139,
+        "online_seconds": 2.1139,
+        "ready_seconds": 2.1947,
+        "unlocked_seconds": 2.2864
+      },
+      {
+        "phase": "boot",
+        "name": "boot-0.3-10",
+        "first_frame_seconds": 2.3397,
+        "online_seconds": 2.343,
+        "ready_seconds": 2.6789,
+        "unlocked_seconds": 2.7472
+      }
+    ],
+    "cold_boot": {
+      "0.3": {
+        "first_frame_seconds": {
+          "n": 10,
+          "median": 2.3826,
+          "p95": 5.2538,
+          "maximum": 5.2538
+        },
+        "online_seconds": {
+          "n": 10,
+          "median": 2.3843,
+          "p95": 5.261,
+          "maximum": 5.261
+        },
+        "unlocked_seconds": {
+          "n": 10,
+          "median": 2.6224,
+          "p95": 5.4607,
+          "maximum": 5.4607
+        }
+      },
+      "0.4": {
+        "first_frame_seconds": {
+          "n": 10,
+          "median": 2.6423,
+          "p95": 6.2562,
+          "maximum": 6.2562
+        },
+        "online_seconds": {
+          "n": 10,
+          "median": 2.6519,
+          "p95": 6.2627,
+          "maximum": 6.2627
+        },
+        "unlocked_seconds": {
+          "n": 10,
+          "median": 2.8269,
+          "p95": 6.5427,
+          "maximum": 6.5427
+        }
+      }
+    }
+  },
+  "baseline": {
+    "counts": {
+      "start": 1,
+      "boot": 1,
+      "idle": 1,
+      "task_timing": 1,
+      "fsck": 1,
+      "complete": 1
+    },
+    "report_sha256": "7344375983c60a4460ac611a5d20b1efe780e67bba0ed08fb6c320738223585f",
+    "report": [
+      {
+        "phase": "start",
+        "scale": 2,
+        "quick": false,
+        "perf": true,
+        "interaction_only": false,
+        "platform_only": false,
+        "kernel_sha256": "02b43afee9f41fd7eccef26e52b9151aa8069fdda57e82191cb923ff7d794c50",
+        "seed_sha256": "d2c9478b3c5c6b355c252dad12a0309bdfbe6c9d02f287dece0e928674404fa3",
+        "qemu": "QEMU emulator version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7)"
+      },
+      {
+        "phase": "idle",
+        "duration": 60.002,
+        "before": {
+          "free": 41157,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1038,
+          "ipc": 12415,
+          "ticks": [
+            215,
+            210
+          ]
+        },
+        "after": {
+          "free": 41157,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1038,
+          "ipc": 24451,
+          "ticks": [
+            10343,
+            10339
+          ]
+        },
+        "gpu_flushes": 1,
+        "full_screen_flushes": 0,
+        "dirty_pixels": 83080,
+        "qemu_cpu_seconds": 2.48,
+        "ipc_per_second": 200.59,
+        "irq_per_second": 0.0,
+        "nonfree_mib": 95.23
+      },
+      {
+        "phase": "task_timing",
+        "closed_ms": [
+          43.91,
+          45.51,
+          42.57,
+          52.73,
+          47.93,
+          45.62,
+          48.91,
+          44.15,
+          44.84,
+          47.43,
+          47.37,
+          46.63,
+          49.99,
+          45.88,
+          60.85,
+          51.82,
+          55.99,
+          55.01,
+          49.16,
+          58.74,
+          44.22,
+          78.57,
+          53.59,
+          57.33,
+          50.5,
+          53.51,
+          47.88,
+          60.03,
+          58.06,
+          49.64
+        ],
+        "live_ms": [
+          20.59,
+          12.13,
+          15.01,
+          16.02,
+          16.0,
+          12.07,
+          9.88,
+          15.1,
+          19.0,
+          18.94,
+          10.42,
+          10.01,
+          15.41,
+          9.98,
+          12.71,
+          13.14,
+          20.07,
+          18.77,
+          16.1,
+          15.94,
+          18.84,
+          22.67,
+          15.2,
+          15.75,
+          10.48,
+          14.5,
+          16.13,
+          17.07,
+          20.08,
+          13.24
+        ],
+        "closed": {
+          "n": 30,
+          "median": 49.4,
+          "p95": 60.85,
+          "maximum": 78.57
+        },
+        "live": {
+          "n": 30,
+          "median": 15.58,
+          "p95": 20.59,
+          "maximum": 22.67
+        }
+      },
+      {
+        "phase": "complete",
+        "result": "pass",
+        "quick": false,
+        "perf": true
+      }
+    ]
+  },
+  "performance": {
+    "counts": {
+      "start": 1,
+      "boot": 1,
+      "idle": 1,
+      "task_timing": 1,
+      "fsck": 1,
+      "complete": 1
+    },
+    "report_sha256": "9192a56492602babdfa61548a866946e84f378454e8e996280683f05563669f0",
+    "report": [
+      {
+        "phase": "start",
+        "scale": 2,
+        "quick": false,
+        "perf": true,
+        "interaction_only": false,
+        "platform_only": false,
+        "resources_only": false,
+        "power_only": false,
+        "update_only": false,
+        "soak": false,
+        "kernel_sha256": "63221cc2dc4946af55c34167e97e97210a05dfb6a405ad075851a782ba5119a9",
+        "seed_sha256": "c87ed7a59c026f8b0a09f096026bee5c18e4722d731db77e6010d38a9c8be82c",
+        "qemu": "QEMU emulator version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7)"
+      },
+      {
+        "phase": "idle",
+        "duration": 60.0,
+        "before": {
+          "free": 41149,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1037,
+          "ipc": 3965,
+          "ticks": [
+            561,
+            559
+          ]
+        },
+        "after": {
+          "free": 41149,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1037,
+          "ipc": 15694,
+          "ticks": [
+            10660,
+            10688
+          ]
+        },
+        "gpu_flushes": 1,
+        "full_screen_flushes": 0,
+        "dirty_pixels": 82544,
+        "qemu_cpu_seconds": 9.55,
+        "ipc_per_second": 195.48,
+        "irq_per_second": 0.0,
+        "nonfree_mib": 95.262
+      },
+      {
+        "phase": "task_timing",
+        "closed_ms": [
+          170.27,
+          71.86,
+          133.76,
+          84.45,
+          66.56,
+          66.1,
+          88.64,
+          74.8,
+          67.91,
+          231.7,
+          186.26,
+          243.51,
+          95.48,
+          79.39,
+          63.57,
+          1479.82,
+          221.66,
+          161.45,
+          105.96,
+          75.74,
+          109.72,
+          208.94,
+          112.09,
+          84.84,
+          109.18,
+          68.35,
+          117.36,
+          65.01,
+          76.57,
+          75.13
+        ],
+        "live_ms": [
+          19.54,
+          27.66,
+          21.65,
+          37.98,
+          20.44,
+          19.39,
+          20.54,
+          27.22,
+          22.69,
+          53.35,
+          19.82,
+          92.02,
+          16.98,
+          19.54,
+          16.53,
+          31.12,
+          27.61,
+          41.89,
+          36.44,
+          16.88,
+          19.64,
+          43.24,
+          60.0,
+          37.97,
+          19.34,
+          19.87,
+          24.09,
+          16.75,
+          17.08,
+          25.17
+        ],
+        "closed": {
+          "n": 30,
+          "median": 92.06,
+          "p95": 243.51,
+          "maximum": 1479.82
+        },
+        "live": {
+          "n": 30,
+          "median": 22.17,
+          "p95": 60.0,
+          "maximum": 92.02
+        }
+      },
+      {
+        "phase": "complete",
+        "result": "pass",
+        "quick": false,
+        "perf": true
+      }
+    ]
+  },
+  "matched03": {
+    "counts": {
+      "start": 1,
+      "boot": 1,
+      "idle": 1,
+      "task_timing": 1,
+      "fsck": 1,
+      "complete": 1
+    },
+    "report_sha256": "9b30aad49be231b6fe64e9e5f2c09b00eb2c61c266a16165a638590ef1297b60",
+    "report": [
+      {
+        "phase": "start",
+        "scale": 2,
+        "quick": false,
+        "perf": true,
+        "interaction_only": false,
+        "platform_only": false,
+        "resources_only": false,
+        "power_only": false,
+        "update_only": false,
+        "soak": false,
+        "kernel_sha256": "02b43afee9f41fd7eccef26e52b9151aa8069fdda57e82191cb923ff7d794c50",
+        "seed_sha256": "d2c9478b3c5c6b355c252dad12a0309bdfbe6c9d02f287dece0e928674404fa3",
+        "qemu": "QEMU emulator version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7)"
+      },
+      {
+        "phase": "idle",
+        "duration": 60.0,
+        "before": {
+          "free": 41157,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1037,
+          "ipc": 4105,
+          "ticks": [
+            699,
+            704
+          ]
+        },
+        "after": {
+          "free": 41157,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1037,
+          "ipc": 14371,
+          "ticks": [
+            10005,
+            10003
+          ]
+        },
+        "gpu_flushes": 1,
+        "full_screen_flushes": 0,
+        "dirty_pixels": 87368,
+        "qemu_cpu_seconds": 16.11,
+        "ipc_per_second": 171.1,
+        "irq_per_second": 0.0,
+        "nonfree_mib": 95.23
+      },
+      {
+        "phase": "task_timing",
+        "closed_ms": [
+          123.02,
+          93.89,
+          135.57,
+          154.47,
+          67.14,
+          105.84,
+          282.15,
+          162.57,
+          95.22,
+          112.33,
+          85.45,
+          96.07,
+          73.48,
+          85.04,
+          126.99,
+          280.99,
+          152.78,
+          158.76,
+          328.23,
+          87.3,
+          71.53,
+          81.18,
+          135.95,
+          67.57,
+          76.0,
+          110.1,
+          101.75,
+          102.09,
+          109.2,
+          79.36
+        ],
+        "live_ms": [
+          27.17,
+          22.2,
+          19.86,
+          21.16,
+          17.9,
+          20.0,
+          66.61,
+          34.48,
+          26.17,
+          26.81,
+          20.03,
+          29.46,
+          25.3,
+          30.88,
+          26.8,
+          89.82,
+          18.61,
+          33.74,
+          20.09,
+          21.95,
+          24.22,
+          20.4,
+          27.23,
+          20.33,
+          20.59,
+          23.02,
+          28.78,
+          19.69,
+          24.73,
+          21.0
+        ],
+        "closed": {
+          "n": 30,
+          "median": 103.965,
+          "p95": 282.15,
+          "maximum": 328.23
+        },
+        "live": {
+          "n": 30,
+          "median": 23.62,
+          "p95": 66.61,
+          "maximum": 89.82
+        }
+      },
+      {
+        "phase": "complete",
+        "result": "pass",
+        "quick": false,
+        "perf": true
+      }
+    ]
+  },
+  "split03": {
+    "counts": {
+      "start": 1,
+      "boot": 1,
+      "idle": 1,
+      "task_timing": 1,
+      "fsck": 1,
+      "complete": 1
+    },
+    "report_sha256": "724a36ae610b03b12ecfa8d4553b7860df4a0c1df2f9c9651074c751115962b1",
+    "report": [
+      {
+        "phase": "start",
+        "scale": 2,
+        "quick": false,
+        "perf": true,
+        "interaction_only": false,
+        "platform_only": false,
+        "resources_only": false,
+        "power_only": false,
+        "update_only": false,
+        "soak": false,
+        "kernel_sha256": "02b43afee9f41fd7eccef26e52b9151aa8069fdda57e82191cb923ff7d794c50",
+        "seed_sha256": "d2c9478b3c5c6b355c252dad12a0309bdfbe6c9d02f287dece0e928674404fa3",
+        "qemu": "QEMU emulator version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7)"
+      },
+      {
+        "phase": "idle",
+        "duration": 60.0,
+        "before": {
+          "free": 41157,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1031,
+          "ipc": 5811,
+          "ticks": [
+            854,
+            842
+          ]
+        },
+        "after": {
+          "free": 41157,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1031,
+          "ipc": 17031,
+          "ticks": [
+            10814,
+            10761
+          ]
+        },
+        "gpu_flushes": 1,
+        "full_screen_flushes": 0,
+        "dirty_pixels": 82544,
+        "qemu_cpu_seconds": 14.66,
+        "ipc_per_second": 187.0,
+        "irq_per_second": 0.0,
+        "nonfree_mib": 95.23
+      },
+      {
+        "phase": "task_timing",
+        "closed_ms": [
+          300.59,
+          529.92,
+          140.0,
+          121.9,
+          130.64,
+          282.92,
+          489.91,
+          129.34,
+          135.14,
+          157.16,
+          86.9,
+          139.16,
+          178.37,
+          477.68,
+          223.49,
+          148.34,
+          300.31,
+          198.8,
+          137.36,
+          73.71,
+          293.49,
+          545.78,
+          418.01,
+          183.61,
+          305.79,
+          82.99,
+          95.49,
+          409.51,
+          96.07,
+          109.76
+        ],
+        "live_ms": [
+          60.84,
+          63.02,
+          101.71,
+          29.32,
+          17.05,
+          156.25,
+          153.66,
+          20.78,
+          76.31,
+          64.92,
+          26.17,
+          27.08,
+          154.31,
+          56.23,
+          76.09,
+          52.51,
+          163.1,
+          65.05,
+          64.19,
+          20.72,
+          177.59,
+          83.94,
+          152.42,
+          24.0,
+          40.51,
+          24.08,
+          62.09,
+          26.86,
+          22.94,
+          162.59
+        ],
+        "closed": {
+          "n": 30,
+          "median": 167.765,
+          "p95": 529.92,
+          "maximum": 545.78
+        },
+        "live": {
+          "n": 30,
+          "median": 62.555,
+          "p95": 163.1,
+          "maximum": 177.59
+        }
+      },
+      {
+        "phase": "complete",
+        "result": "pass",
+        "quick": false,
+        "perf": true
+      }
+    ],
+    "split_ms": {
+      "closed": {
+        "ack_ms": {
+          "n": 30,
+          "median": 1.22,
+          "p95": 4.631,
+          "maximum": 8.41
+        },
+        "frame_after_ack_ms": {
+          "n": 30,
+          "median": 164.9225,
+          "p95": 528.565,
+          "maximum": 544.256
+        },
+        "load_1m": {
+          "n": 30,
+          "median": 26.3667,
+          "p95": 29.04736328125,
+          "maximum": 29.04736328125
+        }
+      },
+      "live": {
+        "ack_ms": {
+          "n": 30,
+          "median": 1.152,
+          "p95": 3.051,
+          "maximum": 3.877
+        },
+        "frame_after_ack_ms": {
+          "n": 30,
+          "median": 60.858,
+          "p95": 161.288,
+          "maximum": 174.396
+        },
+        "load_1m": {
+          "n": 30,
+          "median": 26.3667,
+          "p95": 29.04736328125,
+          "maximum": 29.04736328125
+        }
+      }
+    },
+    "slowest": {
+      "kind": "closed",
+      "index": 22,
+      "ack_ms": 1.484,
+      "frame_after_ack_ms": 544.256,
+      "load_1m": 27.13623046875
+    }
+  },
+  "split04": {
+    "counts": {
+      "start": 1,
+      "boot": 1,
+      "idle": 1,
+      "task_timing": 1,
+      "fsck": 1,
+      "complete": 1
+    },
+    "report_sha256": "7ccb019b64773321db0b6a5bc8826c5a8618188d1d87b751fdd597d92356d956",
+    "report": [
+      {
+        "phase": "start",
+        "scale": 2,
+        "quick": false,
+        "perf": true,
+        "interaction_only": false,
+        "platform_only": false,
+        "resources_only": false,
+        "power_only": false,
+        "update_only": false,
+        "soak": false,
+        "kernel_sha256": "63221cc2dc4946af55c34167e97e97210a05dfb6a405ad075851a782ba5119a9",
+        "seed_sha256": "c87ed7a59c026f8b0a09f096026bee5c18e4722d731db77e6010d38a9c8be82c",
+        "qemu": "QEMU emulator version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7)"
+      },
+      {
+        "phase": "idle",
+        "duration": 60.0,
+        "before": {
+          "free": 41149,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1022,
+          "ipc": 4012,
+          "ticks": [
+            751,
+            765
+          ]
+        },
+        "after": {
+          "free": 41149,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1022,
+          "ipc": 15989,
+          "ticks": [
+            11137,
+            11150
+          ]
+        },
+        "gpu_flushes": 1,
+        "full_screen_flushes": 0,
+        "dirty_pixels": 83080,
+        "qemu_cpu_seconds": 12.1,
+        "ipc_per_second": 199.62,
+        "irq_per_second": 0.0,
+        "nonfree_mib": 95.262
+      },
+      {
+        "phase": "task_timing",
+        "closed_ms": [
+          162.49,
+          115.95,
+          77.4,
+          104.68,
+          143.51,
+          142.26,
+          84.08,
+          144.6,
+          94.13,
+          227.07,
+          246.42,
+          547.75,
+          750.72,
+          255.86,
+          194.28,
+          648.29,
+          3084.73,
+          286.1,
+          211.78,
+          120.63,
+          180.09,
+          110.43,
+          339.24,
+          244.6,
+          71.97,
+          217.8,
+          285.13,
+          156.68,
+          208.09,
+          273.32
+        ],
+        "live_ms": [
+          23.44,
+          23.59,
+          22.62,
+          23.03,
+          59.94,
+          198.06,
+          98.47,
+          34.97,
+          17.04,
+          18.08,
+          90.08,
+          234.5,
+          38.59,
+          63.63,
+          53.32,
+          283.73,
+          274.86,
+          531.82,
+          24.67,
+          30.67,
+          88.94,
+          26.31,
+          47.9,
+          25.15,
+          34.54,
+          30.75,
+          17.54,
+          19.75,
+          23.56,
+          31.93
+        ],
+        "closed": {
+          "n": 30,
+          "median": 201.185,
+          "p95": 750.72,
+          "maximum": 3084.73
+        },
+        "live": {
+          "n": 30,
+          "median": 33.235,
+          "p95": 283.73,
+          "maximum": 531.82
+        }
+      },
+      {
+        "phase": "complete",
+        "result": "pass",
+        "quick": false,
+        "perf": true
+      }
+    ],
+    "split_ms": {
+      "closed": {
+        "ack_ms": {
+          "n": 30,
+          "median": 1.044,
+          "p95": 4.853,
+          "maximum": 10.58
+        },
+        "frame_after_ack_ms": {
+          "n": 30,
+          "median": 200.0745,
+          "p95": 749.911,
+          "maximum": 3082.694
+        },
+        "load_1m": {
+          "n": 30,
+          "median": 29.4976,
+          "p95": 30.8828125,
+          "maximum": 30.8828125
+        }
+      },
+      "live": {
+        "ack_ms": {
+          "n": 30,
+          "median": 1.0175,
+          "p95": 5.138,
+          "maximum": 5.292
+        },
+        "frame_after_ack_ms": {
+          "n": 30,
+          "median": 32.407,
+          "p95": 282.934,
+          "maximum": 530.348
+        },
+        "load_1m": {
+          "n": 30,
+          "median": 29.4976,
+          "p95": 30.8828125,
+          "maximum": 30.8828125
+        }
+      }
+    },
+    "slowest": {
+      "kind": "closed",
+      "index": 17,
+      "ack_ms": 1.953,
+      "frame_after_ack_ms": 3082.694,
+      "load_1m": 30.8828125
+    }
+  },
+  "registration_timeout": {
+    "case": "0.4 scheduling diagnostic",
+    "attempt": 20,
+    "reclaimed_before": 19,
+    "ipc_status": "TimedOut",
+    "last": {
+      "phase": "failed",
+      "message": "perf: missing b'[gui] mica client unregistered endpoint=0 resources-reclaimed=true' after offset 28235"
+    },
+    "idle": {
+      "phase": "idle",
+      "duration": 60.0,
+      "before": {
+        "free": 41149,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1036,
+        "ipc": 3288,
+        "ticks": [
+          998,
+          958
+        ]
+      },
+      "after": {
+        "free": 41149,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1036,
+        "ipc": 12604,
+        "ticks": [
+          10321,
+          10284
+        ]
+      },
+      "gpu_flushes": 1,
+      "full_screen_flushes": 0,
+      "dirty_pixels": 83080,
+      "qemu_cpu_seconds": 16.86,
+      "ipc_per_second": 155.27,
+      "irq_per_second": 0.0,
+      "nonfree_mib": 95.262
+    },
+    "recovery": {
+      "counts": {
+        "start": 1,
+        "boot": 2,
+        "capture": 2,
+        "timeout": 1,
+        "readback": 2,
+        "endpoint_counts": 3,
+        "recovered": 1,
+        "reuse": 1,
+        "fsck": 2,
+        "shutdown": 1,
+        "complete": 1
+      },
+      "report_sha256": "f81ca288f24827863d5d041f4ccda6036f6291a112bb433e0d37ce093ffc746a",
+      "report": [
+        {
+          "phase": "start",
+          "probe_sha256": "d3f982d364cf0c6b9effb8651e38b2a756eeca772fa558341c9fbe5e95e84bfb",
+          "seed_sha256": "c87ed7a59c026f8b0a09f096026bee5c18e4722d731db77e6010d38a9c8be82c",
+          "release_sha256": "63221cc2dc4946af55c34167e97e97210a05dfb6a405ad075851a782ba5119a9",
+          "driver_sha256": "ca42a14fde9813344108d5dd8eaa966d0359c80438f87a99638f6131b166d08b"
+        },
+        {
+          "phase": "timeout",
+          "status": 7,
+          "before": {
+            "free": 41149,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1038,
+            "ipc": 5817,
+            "ticks": [
+              329,
+              315
+            ]
+          },
+          "after": {
+            "free": 41149,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1038,
+            "ipc": 6848,
+            "ticks": [
+              1219,
+              1208
+            ]
+          }
+        },
+        {
+          "phase": "endpoint_counts",
+          "boot": "fault",
+          "requested_slots": [
+            0,
+            0
+          ],
+          "successful": 1,
+          "released": 1
+        },
+        {
+          "phase": "recovered",
+          "document_taps": 1,
+          "released": {
+            "free": 41149,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1049,
+            "ipc": 7365,
+            "ticks": [
+              1719,
+              1703
+            ]
+          }
+        },
+        {
+          "phase": "endpoint_counts",
+          "boot": "fault",
+          "requested_slots": [
+            0,
+            0,
+            0
+          ],
+          "successful": 2,
+          "released": 2
+        },
+        {
+          "phase": "reuse",
+          "before": {
+            "free": 41149,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1038,
+            "ipc": 5817,
+            "ticks": [
+              329,
+              315
+            ]
+          },
+          "after": {
+            "free": 41149,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1049,
+            "ipc": 7655,
+            "ticks": [
+              1943,
+              1927
+            ]
+          }
+        },
+        {
+          "phase": "shutdown",
+          "disk_sha256": "386b47ace63982fd2d159315db69807855b01eca205bc8ac8040cf8d939ad433"
+        },
+        {
+          "phase": "endpoint_counts",
+          "boot": "release",
+          "requested_slots": [
+            0
+          ],
+          "successful": 1,
+          "released": 1
+        },
+        {
+          "phase": "complete",
+          "result": "pass",
+          "seed_unchanged": true
+        }
+      ]
+    },
+    "repeat": {
+      "counts": {
+        "start": 1,
+        "boot": 2,
+        "capture": 2,
+        "timeout": 1,
+        "readback": 2,
+        "endpoint_counts": 3,
+        "recovered": 1,
+        "reuse": 1,
+        "fsck": 2,
+        "shutdown": 1,
+        "complete": 1
+      },
+      "report_sha256": "5175c94df3153f1798d8e7f44f416f90fa26a0267c3e8e988870e0f2c4574e1b",
+      "report": [
+        {
+          "phase": "start",
+          "probe_sha256": "d3f982d364cf0c6b9effb8651e38b2a756eeca772fa558341c9fbe5e95e84bfb",
+          "seed_sha256": "c87ed7a59c026f8b0a09f096026bee5c18e4722d731db77e6010d38a9c8be82c",
+          "release_sha256": "63221cc2dc4946af55c34167e97e97210a05dfb6a405ad075851a782ba5119a9",
+          "driver_sha256": "ca42a14fde9813344108d5dd8eaa966d0359c80438f87a99638f6131b166d08b"
+        },
+        {
+          "phase": "timeout",
+          "status": 7,
+          "before": {
+            "free": 41149,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1036,
+            "ipc": 7077,
+            "ticks": [
+              331,
+              336
+            ]
+          },
+          "after": {
+            "free": 41149,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1036,
+            "ipc": 8121,
+            "ticks": [
+              1147,
+              1150
+            ]
+          }
+        },
+        {
+          "phase": "endpoint_counts",
+          "boot": "fault",
+          "requested_slots": [
+            0,
+            0
+          ],
+          "successful": 1,
+          "released": 1
+        },
+        {
+          "phase": "recovered",
+          "document_taps": 1,
+          "released": {
+            "free": 41149,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1047,
+            "ipc": 8569,
+            "ticks": [
+              1477,
+              1477
+            ]
+          }
+        },
+        {
+          "phase": "endpoint_counts",
+          "boot": "fault",
+          "requested_slots": [
+            0,
+            0,
+            0
+          ],
+          "successful": 2,
+          "released": 2
+        },
+        {
+          "phase": "reuse",
+          "before": {
+            "free": 41149,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1036,
+            "ipc": 7077,
+            "ticks": [
+              331,
+              336
+            ]
+          },
+          "after": {
+            "free": 41149,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1047,
+            "ipc": 8779,
+            "ticks": [
+              1660,
+              1672
+            ]
+          }
+        },
+        {
+          "phase": "shutdown",
+          "disk_sha256": "4f9175d44e771ccaa998e0e2e9c0f5bcecd72a79ca99371ecf8c467cfd3a4e71"
+        },
+        {
+          "phase": "endpoint_counts",
+          "boot": "release",
+          "requested_slots": [
+            0
+          ],
+          "successful": 1,
+          "released": 1
+        },
+        {
+          "phase": "complete",
+          "result": "pass",
+          "seed_unchanged": true
+        }
+      ]
+    },
+    "other_attempt": "Low priority run reached successful registration without a session marker within 10 s."
+  },
+  "kernel_probes": {
+    "ipc": {
+      "counts": {
+        "start": 1,
+        "boot": 1,
+        "control": 1,
+        "fsck": 1,
+        "complete": 1
+      },
+      "report_sha256": "d090656850d1017628908009c89bf0287904bb79912699a5c53d1ce06c2e3b34",
+      "report": [
+        {
+          "phase": "start",
+          "kernel_sha256": "105656003566ddc776777260be49a73e2edc181d57453a4b87b9e326f5c911c9",
+          "seed_sha256": "cb2aa1c6d8d209119e232c9a2d53aaa73fbee8f3fc995b350e8cb3b076832dea"
+        },
+        {
+          "phase": "control",
+          "sync_blocked": true,
+          "async_blocked": true,
+          "mask_delivered_once": true,
+          "pid_reuse": true,
+          "reclaim": true,
+          "sysinfo": {
+            "free": 41141,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1031,
+            "ipc": 7427,
+            "ticks": [
+              769,
+              759
+            ]
+          }
+        },
+        {
+          "phase": "complete",
+          "result": "pass"
+        }
+      ]
+    },
+    "spin": {
+      "counts": {
+        "start": 1,
+        "boot": 1,
+        "live": 5,
+        "readback": 1,
+        "spin": 1,
+        "fsck": 1,
+        "complete": 1
+      },
+      "report_sha256": "653a0e314654bec7e85f533f1d6d689d03ea841e74830ef903ec71b01c98361b",
+      "report": [
+        {
+          "phase": "start",
+          "kernel_sha256": "7ab01d28bc82773925536261ab7867973f9dc01f13b053a4b9bd4d76e882be51",
+          "seed_sha256": "cb2aa1c6d8d209119e232c9a2d53aaa73fbee8f3fc995b350e8cb3b076832dea"
+        },
+        {
+          "phase": "spin",
+          "elapsed_seconds": 61.008,
+          "running_on_peer": true,
+          "dispatch_delta": 0,
+          "cpu_delta": 0,
+          "wakeup_delta": 0
+        },
+        {
+          "phase": "complete",
+          "result": "pass"
+        }
+      ],
+      "guest_ns": 2530079008
+    },
+    "pressure/first": {
+      "counts": {
+        "start": 1,
+        "boot": 1,
+        "readback": 3,
+        "allocate": 11,
+        "after_eviction": 1,
+        "reclaimed": 1,
+        "released": 1,
+        "fsck": 1,
+        "complete": 1
+      },
+      "report_sha256": "3fff1b8636cfcb95c4a656b0183f7d9e45a9bd4ad2f9f98dced17dd3d70f369e",
+      "report": [
+        {
+          "phase": "start",
+          "kernel_sha256": "0194e29f49eec397af6400f1998a78713430c1b18da7a15f2456c8c764821ae9",
+          "seed_sha256": "cb2aa1c6d8d209119e232c9a2d53aaa73fbee8f3fc995b350e8cb3b076832dea"
+        },
+        {
+          "phase": "after_eviction",
+          "sample": {
+            "free": 124,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1040,
+            "ipc": 2294,
+            "ticks": [
+              1602,
+              1598
+            ]
+          }
+        },
+        {
+          "phase": "reclaimed",
+          "free": 64,
+          "sync": true,
+          "lock_unlock": true
+        },
+        {
+          "phase": "released",
+          "free_after": 41149,
+          "free_before": 41089,
+          "reopened": true
+        },
+        {
+          "phase": "complete",
+          "result": "pass"
+        }
+      ]
+    },
+    "pressure/current": {
+      "counts": {
+        "start": 1,
+        "boot": 1,
+        "readback": 3,
+        "allocate": 11,
+        "after_eviction": 1,
+        "reclaimed": 1,
+        "released": 1,
+        "fsck": 1,
+        "complete": 1
+      },
+      "report_sha256": "2ca66c0dccd8ffc69483bedae615c388614a62923d97ff9cd1e867b0f748f247",
+      "report": [
+        {
+          "phase": "start",
+          "kernel_sha256": "02eec41ce9cd3e74fd9851ce72879fdcbf824238af9ba5806ac06c2fb94551f6",
+          "seed_sha256": "cb2aa1c6d8d209119e232c9a2d53aaa73fbee8f3fc995b350e8cb3b076832dea"
+        },
+        {
+          "phase": "after_eviction",
+          "sample": {
+            "free": 109,
+            "heap": 28753920,
+            "heap_total": 67108864,
+            "irq": 1047,
+            "ipc": 4164,
+            "ticks": [
+              1691,
+              1636
+            ]
+          }
+        },
+        {
+          "phase": "reclaimed",
+          "free": 64,
+          "sync": true,
+          "lock_unlock": true
+        },
+        {
+          "phase": "released",
+          "free_after": 41149,
+          "free_before": 41089,
+          "reopened": true
+        },
+        {
+          "phase": "complete",
+          "result": "pass"
+        }
+      ]
+    }
+  },
+  "cross_version_update": {
+    "inputs": {
+      "phase": "update_start",
+      "previous_kernel": "02b43afee9f41fd7eccef26e52b9151aa8069fdda57e82191cb923ff7d794c50",
+      "candidate_kernel": "63221cc2dc4946af55c34167e97e97210a05dfb6a405ad075851a782ba5119a9",
+      "baseline_seed": "d2c9478b3c5c6b355c252dad12a0309bdfbe6c9d02f287dece0e928674404fa3",
+      "different_kernels": true,
+      "attempts_per_phase": 2
+    },
+    "counts": {
+      "start": 1,
+      "update_start": 1,
+      "boot": 11,
+      "readback": 16,
+      "fsck": 36,
+      "update_rejected": 1,
+      "update_interrupted": 3,
+      "update_selection": 10,
+      "update_healthy": 8,
+      "update_trial_cut": 2,
+      "update_late_confirmation": 1,
+      "capture": 2,
+      "update_rollback": 1,
+      "update_commit": 1,
+      "update_recovery_required": 1,
+      "update_complete": 1,
+      "complete": 1
+    },
+    "selection": [
+      {
+        "case": "writing",
+        "slot": "A",
+        "phase": "confirmed",
+        "generation": 1
+      },
+      {
+        "case": "before-switch",
+        "slot": "A",
+        "phase": "confirmed",
+        "generation": 1
+      },
+      {
+        "case": "invalid-slot",
+        "slot": "A",
+        "phase": "confirmed",
+        "generation": 3
+      },
+      {
+        "case": "wrong-data",
+        "slot": "A",
+        "phase": "confirmed",
+        "generation": 5
+      },
+      {
+        "case": "trial-1",
+        "slot": "B",
+        "phase": "probe",
+        "generation": 7
+      },
+      {
+        "case": "trial-2",
+        "slot": "B",
+        "phase": "probe",
+        "generation": 8
+      },
+      {
+        "case": "rollback",
+        "slot": "A",
+        "phase": "confirmed",
+        "generation": 9
+      },
+      {
+        "case": "probe",
+        "slot": "B",
+        "phase": "probe",
+        "generation": 11
+      },
+      {
+        "case": "restart",
+        "slot": "B",
+        "phase": "restart",
+        "generation": 13
+      },
+      {
+        "case": "committed",
+        "slot": "B",
+        "phase": "confirmed",
+        "generation": 14
+      }
+    ],
+    "rollback": {
+      "phase": "update_rollback",
+      "restored_slot": "A",
+      "attempts": 2,
+      "data_unchanged": true
+    },
+    "commit": {
+      "phase": "update_commit",
+      "selected": "B",
+      "version": 4,
+      "reboot_readback": true
+    },
+    "result": "pass"
+  },
+  "desktop": {
+    "retest": [
+      {
+        "arch": "aarch64",
+        "build": "pass",
+        "serial": "pass",
+        "desktop": "pass",
+        "serial_fsck": "clean",
+        "desktop_fsck": "clean"
+      },
+      {
+        "arch": "riscv64",
+        "build": "pass",
+        "serial": "pass",
+        "desktop": "pass",
+        "serial_fsck": "clean",
+        "desktop_fsck": "clean"
+      },
+      {
+        "arch": "x86_64",
+        "build": "pass",
+        "serial": "pass",
+        "desktop": "pass",
+        "serial_fsck": "clean",
+        "desktop_fsck": "clean"
+      }
+    ],
+    "initial_failures": {
+      "aarch64": "ls /tfs success marker missing",
+      "x86_64": "sync success marker missing",
+      "riscv64": "resize width 412 then 476, threshold 465"
+    },
+    "additional_checks": [
+      {
+        "phase": "identity",
+        "started": "2026-12-20T21:28:25+08:00",
+        "script_status": 0,
+        "fsck_status": 0,
+        "fsck": "MFS1 clean generation=192 transactions=191 entries=36 used_blocks=1405",
+        "result": {
+          "accounts_persisted": true,
+          "roles_enforced": true,
+          "private_file_denied": true,
+          "disabled_account_denied": true,
+          "key_revocation": true,
+          "live_session_revoked": true,
+          "host_key_rotation": true,
+          "fresh_session_survived_restart_poll": true,
+          "filesystem_recovery": true,
+          "audit_persisted": true,
+          "cold_boots": 2,
+          "ssh_reconnect_rounds": 36,
+          "guest_exit": 0
+        }
+      },
+      {
+        "phase": "service-recovery",
+        "started": "2026-12-20T21:28:25+08:00",
+        "script_status": 0,
+        "fsck_status": 0,
+        "fsck": "MFS1 clean generation=55 transactions=54 entries=42 used_blocks=1118",
+        "result": {
+          "physical_oom_atomic": true,
+          "memory_reusable_after_pressure": true,
+          "native_install_update_rollback": true,
+          "native_corruption_rejected": true,
+          "async_cancel": true,
+          "terminal_reconnect": true,
+          "db_hold_resume": true,
+          "concurrent_uptime": true,
+          "fragmented_input_during_sleep": true,
+          "wait_cancel": true,
+          "network_restart": true,
+          "storage_dependency_recovery": true,
+          "guest_exit": 0
+        }
+      },
+      {
+        "phase": "flush-recovery",
+        "started": "2026-12-20T21:28:25+08:00",
+        "script_status": 0,
+        "fsck_status": 0,
+        "fsck": "MFS1 clean generation=39 transactions=38 entries=34 used_blocks=1012",
+        "result": {
+          "delayed_flushes": 2,
+          "delayed_fsync_seconds": 12.568,
+          "stalled_flush_seconds": 10.009,
+          "previous_commit_preserved": true,
+          "recovered_write": true
+        }
+      }
+    ]
+  },
+  "rehearsal": {
+    "status": "pass",
+    "run": "rehearsal",
+    "cycles": 8,
+    "target": 8,
+    "reported_seconds": 84.741,
+    "minimum_free": 41006,
+    "peak_heap": 28753920,
+    "heartbeats": 6,
+    "last_uptime_ms": 81131,
+    "launched": 4,
+    "reclaim": 2,
+    "expired": 0,
+    "reader_dispatch_cycles": 8,
+    "rejected_duplicates": 8,
+    "deliveries": 8,
+    "received_bytes": 196608,
+    "retries": 3,
+    "job_work_ns": 18333184,
+    "cold_readback_and_fsck": true
+  },
+  "soak": {
+    "phase": "endurance_start",
+    "utc": "2026-12-20T13:30:13+00:00",
+    "planned_seconds": 86400,
+    "interval": 300,
+    "status": "stopped",
+    "run": "soak",
+    "cycles": 7,
+    "target": 288,
+    "reported_seconds": 1809.541,
+    "minimum_free": 41006,
+    "peak_heap": 28753920,
+    "heartbeats": 68,
+    "last_uptime_ms": 2052229,
+    "launched": 4,
+    "reclaim": 2,
+    "expired": 0,
+    "reader_dispatch_cycles": 7,
+    "rejected_duplicates": 7,
+    "deliveries": 7,
+    "received_bytes": 172032,
+    "retries": 3,
+    "job_work_ns": 14431760,
+    "cold_readback_and_fsck": false,
+    "reason": "user request",
+    "stopped_at": "2026-12-20T22:04:23+08:00",
+    "passed": false,
+    "final_cold_readback_performed": false,
+    "guest_shutdown": "clean",
+    "post_stop_fsck": "MFS1 clean generation=76 transactions=75 entries=41 used_blocks=1097",
+    "last_readback": {
+      "phase": "readback",
+      "boot": "soak",
+      "note": "/home/micro/Documents/note-1.txt",
+      "revision": 7,
+      "bytes": 7,
+      "sha256": "7d1a54127b222502f5b79b5fb0803061152a44f92b37e23c6527baf665d4da9a"
+    },
+    "report_sha256": "e4595e61d007669172d0d33848e416b4432b3955ddebedeb70ff9b0eaf21a810"
+  },
+  "clean_checkout": {
+    "source": "d9ae739",
+    "build_kernel": "d5d1738adf5992664dee7f2b51fee6df80f1886e8d500f90275f5cd5290ae13f",
+    "tests": "passed 162 failed 0 ignored 0",
+    "quick_kernel": "66a521db5a20f5a5484c8a0d5ad920030afa661519f4c1627d3c8f6302b09b9f",
+    "quick_counts": {
+      "start": 1,
+      "boot": 10,
+      "capture": 16,
+      "readback": 21,
+      "fsck": 7,
+      "edit_reboot": 1,
+      "restart": 3,
+      "restart_draft": 3,
+      "interactions": 1,
+      "cross_page_document": 1,
+      "task_cycles": 1,
+      "endpoint_reuse": 1,
+      "complete": 1
+    },
+    "quick_result": "pass"
+  }
+}

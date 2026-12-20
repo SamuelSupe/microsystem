@@ -7,6 +7,25 @@ Account changes are checksummed and atomically persisted in `/.system/accounts`;
 credentials and current desktop identity are never restored from disk. Invalid
 account files fail closed with a console diagnostic.
 
+In [Mobile 0.4](mobile-0.4.md), the GUI requires the enabled `micro` operator
+(UID 1000). The trusted serial console retains administrative privileges.
+Disabling the operator or losing the account registry puts the UI in recovery.
+A missing initial registry on a freshly provisioned disk is initialized by init.
+The document service checks the operator epoch and builds paths below
+`/home/micro/Documents` from numeric IDs. A private draft and settings live in
+`/home/micro/.mobile-draft` and `/home/micro/.mobile-settings`. Notifications
+belong to a UID and account epoch. Opening one rechecks the session, and
+opening a stored document repeats the regular MFS check. The swipe lock hides the screen
+without authenticating anyone. Thaw and task reconstruction recheck the operator
+identity. Transfer leases belong to the current session. SSH is absent from the mobile service list.
+
+[Managed Mica apps](msapp.md) have distinct private snapshots keyed by UID,
+publisher public key and application ID. A live grant is scoped to a single
+document and operation, the current user epoch, endpoint token and kernel
+peer PID. The file service enforces the five-minute upper bound. A new
+windowd instance invalidates outstanding sessions and unconfirmed trials.
+Uninstall removes the private snapshot and leaves user documents in place.
+
 The physical serial console is the trusted root administration path. The initial
 desktop also runs as root; switching a desktop user requires an administrator.
 Logout switches to the readonly guest and restarts the GUI, clearing its clipboard,

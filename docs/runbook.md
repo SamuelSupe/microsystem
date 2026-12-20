@@ -1,5 +1,32 @@
 # Runbook and acceptance model
 
+[Command guide](commands.md) · [中文命令手册](commands.zh-CN.md) · [Architecture](architecture.md)
+
+## Mobile 0.4
+
+Use local OrbStack. `make build-mobile`, `make run-mobile`, `make test-mobile`,
+`make test-mobile-interaction` (V10), `make test-mobile-platform` (V11),
+`make test-mobile-resources` (V12), `make test-mobile-power` and
+`make test-mobile-update` (V13) target AArch64. The default matrix includes
+all these behavioral checks. Run `make test-mobile-perf` separately for timing.
+`make test-mobile-soak` needs a dedicated workspace and at least 24 hours of
+continuous runtime, followed by a reboot and readback. Scale 2 starts at 720×1600 and rotates to 1600×720. Set
+`MOBILE_SCALE=1` for 360×800 and 800×360. Each scale uses an exclusive workspace under
+`target/mobile/<scale>/` with separate interactive and test disks. A busy lock
+means a build, device or test is still using that workspace. Shut down an
+interactive guest with `shutdown` on the serial console before retesting.
+Back up the interactive disk before cleaning Cargo output. See the
+[mobile guide](mobile-0.4.md) for the Linux guest commands, recovery matrix
+and measurement boundaries.
+
+The recorded 24-hour run was stopped after 7 of 288 cycles. A clean
+shutdown and offline check confirm the state of that test disk only.
+For a new run, use the directory printed in the first JSON record.
+Run `python3 -B scripts/mobile_soak_audit.py --progress DIRECTORY` inside
+OrbStack to inspect a partial run. Omit `--progress` for final verification.
+The default update test uses two slots with the same kernel. See the
+[update guide](mobile-update.md) for a cross-version test with an older device.
+
 ## Current desktop and recovery checks
 
 See the [measurement report](desktop-performance.md) for the measured kernels,

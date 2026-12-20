@@ -1,0 +1,1982 @@
+{
+  "profile": "Mobile 0.1",
+  "base_commit": "95a32f7",
+  "date": "2026-12-20",
+  "environment": "OrbStack Ubuntu / QEMU AArch64 virt-7.2 / TCG multi / 2 vCPU / 256 MiB / writeback",
+  "bundle_sha256": "a4aa261795a7640a9efbc8ee1fd5d3514693339d5d729aa749de356a557c9dcc",
+  "acceptance": {
+    "config": {
+      "phase": "start",
+      "scale": 2,
+      "quick": false,
+      "perf": false,
+      "kernel_sha256": "708016cab77c7b4bc335382be0c5fb601e0ce0ef4168f4b5c39f6ac15dcacbc0",
+      "seed_sha256": "9aa669bbfe93394645b1a7179f373395fd41a83bbefa99553af3e4a181b5ecb6",
+      "qemu": "QEMU emulator version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7)"
+    },
+    "counts": {
+      "start": 1,
+      "boot": 34,
+      "capture": 18,
+      "readback": 66,
+      "fsck": 24,
+      "edit_reboot": 1,
+      "restart": 9,
+      "interactions": 1,
+      "cross_page_document": 1,
+      "identity": 1,
+      "save_timeout": 1,
+      "disk_injection": 1,
+      "disk_recovery": 4,
+      "task_sample": 10,
+      "task_cycles": 1,
+      "endpoint_reuse": 1,
+      "complete": 1
+    },
+    "results": [
+      {
+        "phase": "boot",
+        "name": "edit-1",
+        "first_frame_seconds": 1.1037,
+        "online_seconds": 1.1099,
+        "ready_seconds": 1.2173,
+        "unlocked_seconds": 1.2349
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-1",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-1",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "read-1",
+        "first_frame_seconds": 1.1307,
+        "online_seconds": 1.1308,
+        "ready_seconds": 1.2374,
+        "unlocked_seconds": 1.259
+      },
+      {
+        "phase": "readback",
+        "boot": "read-1",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "edit-2",
+        "first_frame_seconds": 1.0723,
+        "online_seconds": 1.0723,
+        "ready_seconds": 1.1712,
+        "unlocked_seconds": 1.1885
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-2",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-2",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "read-2",
+        "first_frame_seconds": 1.0843,
+        "online_seconds": 1.0844,
+        "ready_seconds": 1.1904,
+        "unlocked_seconds": 1.2061
+      },
+      {
+        "phase": "readback",
+        "boot": "read-2",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "edit-3",
+        "first_frame_seconds": 1.1219,
+        "online_seconds": 1.1219,
+        "ready_seconds": 1.2224,
+        "unlocked_seconds": 1.2462
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-3",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-3",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "read-3",
+        "first_frame_seconds": 1.1109,
+        "online_seconds": 1.1109,
+        "ready_seconds": 1.213,
+        "unlocked_seconds": 1.231
+      },
+      {
+        "phase": "readback",
+        "boot": "read-3",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "edit-4",
+        "first_frame_seconds": 1.1294,
+        "online_seconds": 1.1387,
+        "ready_seconds": 1.2407,
+        "unlocked_seconds": 1.2579
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-4",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-4",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "read-4",
+        "first_frame_seconds": 1.1681,
+        "online_seconds": 1.1682,
+        "ready_seconds": 1.2722,
+        "unlocked_seconds": 1.292
+      },
+      {
+        "phase": "readback",
+        "boot": "read-4",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "edit-5",
+        "first_frame_seconds": 1.1551,
+        "online_seconds": 1.1551,
+        "ready_seconds": 1.2596,
+        "unlocked_seconds": 1.2862
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-5",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-5",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "read-5",
+        "first_frame_seconds": 1.166,
+        "online_seconds": 1.1661,
+        "ready_seconds": 1.2687,
+        "unlocked_seconds": 1.2945
+      },
+      {
+        "phase": "readback",
+        "boot": "read-5",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "edit-6",
+        "first_frame_seconds": 1.1966,
+        "online_seconds": 1.2025,
+        "ready_seconds": 1.3047,
+        "unlocked_seconds": 1.3346
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-6",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-6",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "read-6",
+        "first_frame_seconds": 1.0935,
+        "online_seconds": 1.1023,
+        "ready_seconds": 1.2023,
+        "unlocked_seconds": 1.221
+      },
+      {
+        "phase": "readback",
+        "boot": "read-6",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "edit-7",
+        "first_frame_seconds": 1.2147,
+        "online_seconds": 1.2148,
+        "ready_seconds": 1.3168,
+        "unlocked_seconds": 1.3377
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-7",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-7",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "read-7",
+        "first_frame_seconds": 1.0878,
+        "online_seconds": 1.0998,
+        "ready_seconds": 1.1988,
+        "unlocked_seconds": 1.2167
+      },
+      {
+        "phase": "readback",
+        "boot": "read-7",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "edit-8",
+        "first_frame_seconds": 1.0453,
+        "online_seconds": 1.0512,
+        "ready_seconds": 1.1504,
+        "unlocked_seconds": 1.1676
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-8",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-8",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "read-8",
+        "first_frame_seconds": 1.1533,
+        "online_seconds": 1.1534,
+        "ready_seconds": 1.2552,
+        "unlocked_seconds": 1.2733
+      },
+      {
+        "phase": "readback",
+        "boot": "read-8",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "edit-9",
+        "first_frame_seconds": 1.0667,
+        "online_seconds": 1.0667,
+        "ready_seconds": 1.166,
+        "unlocked_seconds": 1.2062
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-9",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-9",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "read-9",
+        "first_frame_seconds": 1.1417,
+        "online_seconds": 1.1417,
+        "ready_seconds": 1.2408,
+        "unlocked_seconds": 1.26
+      },
+      {
+        "phase": "readback",
+        "boot": "read-9",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "edit-10",
+        "first_frame_seconds": 1.2461,
+        "online_seconds": 1.2461,
+        "ready_seconds": 1.3483,
+        "unlocked_seconds": 1.3659
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-10",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-10",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "read-10",
+        "first_frame_seconds": 1.2115,
+        "online_seconds": 1.2115,
+        "ready_seconds": 1.3139,
+        "unlocked_seconds": 1.3378
+      },
+      {
+        "phase": "readback",
+        "boot": "read-10",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "edit_reboot",
+        "cold_start_seconds": {
+          "n": 10,
+          "median": 1.252,
+          "p95": 1.3659,
+          "maximum": 1.3659
+        },
+        "samples": [
+          1.2349,
+          1.1885,
+          1.2462,
+          1.2579,
+          1.2862,
+          1.3346,
+          1.3377,
+          1.1676,
+          1.2062,
+          1.3659
+        ]
+      },
+      {
+        "phase": "boot",
+        "name": "recovery",
+        "first_frame_seconds": 1.2446,
+        "online_seconds": 1.2447,
+        "ready_seconds": 1.3509,
+        "unlocked_seconds": 1.3696
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "windowd",
+        "round": 1,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "windowd",
+        "round": 2,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "windowd",
+        "round": 3,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "mfs",
+        "round": 1,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "mfs",
+        "round": 2,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "mfs",
+        "round": 3,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "block",
+        "round": 1,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "block",
+        "round": 2,
+        "unsaved_edit": false,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "block",
+        "round": 3,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "boot",
+        "name": "preferences",
+        "first_frame_seconds": 1.0969,
+        "online_seconds": 1.0969,
+        "ready_seconds": 1.2017,
+        "unlocked_seconds": 1.2198
+      },
+      {
+        "phase": "boot",
+        "name": "gestures",
+        "first_frame_seconds": 1.1024,
+        "online_seconds": 1.1024,
+        "ready_seconds": 1.2105,
+        "unlocked_seconds": 1.2315
+      },
+      {
+        "phase": "readback",
+        "boot": "gestures",
+        "note": "/home/micro/Documents/note-2.txt",
+        "revision": 1,
+        "bytes": 12,
+        "sha256": "6c0f412986ad057cde698e2b115dd7fd48c188a01c757003b5092c30632f65aa"
+      },
+      {
+        "phase": "readback",
+        "boot": "gestures",
+        "note": "/home/micro/Documents/note-2.txt",
+        "revision": 1,
+        "bytes": 12,
+        "sha256": "6c0f412986ad057cde698e2b115dd7fd48c188a01c757003b5092c30632f65aa"
+      },
+      {
+        "phase": "interactions",
+        "preferences_restored": true,
+        "three_button_navigation": true,
+        "duplicate_launch_merged": true,
+        "drag_moves": 24,
+        "cancelled_close": true,
+        "discarded_edit": true
+      },
+      {
+        "phase": "boot",
+        "name": "long-0",
+        "first_frame_seconds": 1.1689,
+        "online_seconds": 1.1754,
+        "ready_seconds": 1.2763,
+        "unlocked_seconds": 1.2995
+      },
+      {
+        "phase": "readback",
+        "boot": "long-0",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 7,
+        "bytes": 4491,
+        "sha256": "355ffd3a4c3d77ab36ccc0c92488afd8108a0b1d2fd31f150576c793cb66651c"
+      },
+      {
+        "phase": "readback",
+        "boot": "long-0",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 8,
+        "bytes": 4500,
+        "sha256": "08b0d7a7f2195b8cccd615d1608cca7ea988fb659c62e655b4939a0424429a81"
+      },
+      {
+        "phase": "boot",
+        "name": "long-1",
+        "first_frame_seconds": 1.197,
+        "online_seconds": 1.197,
+        "ready_seconds": 1.2971,
+        "unlocked_seconds": 1.3444
+      },
+      {
+        "phase": "readback",
+        "boot": "long-1",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 8,
+        "bytes": 4500,
+        "sha256": "08b0d7a7f2195b8cccd615d1608cca7ea988fb659c62e655b4939a0424429a81"
+      },
+      {
+        "phase": "cross_page_document",
+        "bytes": 4500,
+        "preview_limit": 4096,
+        "reboot_revision": 8
+      },
+      {
+        "phase": "boot",
+        "name": "revoke",
+        "first_frame_seconds": 1.6222,
+        "online_seconds": 1.6223,
+        "ready_seconds": 1.7229,
+        "unlocked_seconds": 1.7643
+      },
+      {
+        "phase": "readback",
+        "boot": "revoke",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "disabled",
+        "first_frame_seconds": 1.2327,
+        "online_seconds": 1.2327,
+        "ready_seconds": 1.3358,
+        "unlocked_seconds": null
+      },
+      {
+        "phase": "readback",
+        "boot": "disabled",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "invalid-account",
+        "first_frame_seconds": 1.3836,
+        "online_seconds": 1.4028,
+        "ready_seconds": 1.5073,
+        "unlocked_seconds": null
+      },
+      {
+        "phase": "identity",
+        "revoked": true,
+        "reenabled": true,
+        "corrupt_account": "recovery"
+      },
+      {
+        "phase": "boot",
+        "name": "nbd",
+        "first_frame_seconds": 2.3612,
+        "online_seconds": 2.3613,
+        "ready_seconds": 2.4672,
+        "unlocked_seconds": 2.4998
+      },
+      {
+        "phase": "readback",
+        "boot": "nbd",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "nbd",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 3,
+        "bytes": 33,
+        "sha256": "1b297abecff9e8a659352cc1843ab134448b736fd7a0a520bc146cae02c96ba4"
+      },
+      {
+        "phase": "readback",
+        "boot": "nbd",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 3,
+        "bytes": 33,
+        "sha256": "1b297abecff9e8a659352cc1843ab134448b736fd7a0a520bc146cae02c96ba4"
+      },
+      {
+        "phase": "readback",
+        "boot": "nbd",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 3,
+        "bytes": 33,
+        "sha256": "1b297abecff9e8a659352cc1843ab134448b736fd7a0a520bc146cae02c96ba4"
+      },
+      {
+        "phase": "readback",
+        "boot": "nbd",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 4,
+        "bytes": 42,
+        "sha256": "aae0ac361f0e1ae6fb3df793634bfaca5faf01a68b7eed6fc92ce49bc0730f7e"
+      },
+      {
+        "phase": "readback",
+        "boot": "nbd",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 5,
+        "bytes": 51,
+        "sha256": "8ddb205548696b01f58217f26407c7ea6b5dd8c441e283a9964914ec48a28475"
+      },
+      {
+        "phase": "readback",
+        "boot": "nbd",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 5,
+        "bytes": 51,
+        "sha256": "8ddb205548696b01f58217f26407c7ea6b5dd8c441e283a9964914ec48a28475"
+      },
+      {
+        "phase": "save_timeout",
+        "seconds": 25.01,
+        "retry_revision": 5
+      },
+      {
+        "phase": "disk_injection",
+        "checkpoints": [
+          "records",
+          "data-flushed",
+          "superblock",
+          "published",
+          "records",
+          "data-flushed",
+          "superblock",
+          "published"
+        ],
+        "enospc": true,
+        "flush_error": true
+      },
+      {
+        "phase": "boot",
+        "name": "cut-records",
+        "first_frame_seconds": 1.2199,
+        "online_seconds": 1.22,
+        "ready_seconds": 1.3187,
+        "unlocked_seconds": 1.341
+      },
+      {
+        "phase": "readback",
+        "boot": "cut-records",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "cut-records",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 3,
+        "bytes": 33,
+        "sha256": "1b297abecff9e8a659352cc1843ab134448b736fd7a0a520bc146cae02c96ba4"
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "records",
+        "final_revision": 3
+      },
+      {
+        "phase": "boot",
+        "name": "cut-data-flushed",
+        "first_frame_seconds": 1.2578,
+        "online_seconds": 1.2579,
+        "ready_seconds": 1.363,
+        "unlocked_seconds": 1.3911
+      },
+      {
+        "phase": "readback",
+        "boot": "cut-data-flushed",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "cut-data-flushed",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 3,
+        "bytes": 33,
+        "sha256": "1b297abecff9e8a659352cc1843ab134448b736fd7a0a520bc146cae02c96ba4"
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "data-flushed",
+        "final_revision": 3
+      },
+      {
+        "phase": "boot",
+        "name": "cut-superblock",
+        "first_frame_seconds": 1.3082,
+        "online_seconds": 1.3082,
+        "ready_seconds": 1.4126,
+        "unlocked_seconds": 1.4368
+      },
+      {
+        "phase": "readback",
+        "boot": "cut-superblock",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 3,
+        "bytes": 33,
+        "sha256": "1b297abecff9e8a659352cc1843ab134448b736fd7a0a520bc146cae02c96ba4"
+      },
+      {
+        "phase": "readback",
+        "boot": "cut-superblock",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 3,
+        "bytes": 33,
+        "sha256": "1b297abecff9e8a659352cc1843ab134448b736fd7a0a520bc146cae02c96ba4"
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "superblock",
+        "final_revision": 3
+      },
+      {
+        "phase": "boot",
+        "name": "cut-published",
+        "first_frame_seconds": 1.2059,
+        "online_seconds": 1.2059,
+        "ready_seconds": 1.3062,
+        "unlocked_seconds": 1.3267
+      },
+      {
+        "phase": "readback",
+        "boot": "cut-published",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 3,
+        "bytes": 33,
+        "sha256": "1b297abecff9e8a659352cc1843ab134448b736fd7a0a520bc146cae02c96ba4"
+      },
+      {
+        "phase": "readback",
+        "boot": "cut-published",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 3,
+        "bytes": 33,
+        "sha256": "1b297abecff9e8a659352cc1843ab134448b736fd7a0a520bc146cae02c96ba4"
+      },
+      {
+        "phase": "disk_recovery",
+        "stage": "published",
+        "final_revision": 3
+      },
+      {
+        "phase": "boot",
+        "name": "tasks",
+        "first_frame_seconds": 1.0721,
+        "online_seconds": 1.0721,
+        "ready_seconds": 1.172,
+        "unlocked_seconds": 1.2374
+      },
+      {
+        "phase": "task_sample",
+        "iteration": 10,
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1085,
+        "ipc": 13415,
+        "ticks": [
+          2771,
+          2762
+        ]
+      },
+      {
+        "phase": "task_sample",
+        "iteration": 20,
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1085,
+        "ipc": 15221,
+        "ticks": [
+          4001,
+          3990
+        ]
+      },
+      {
+        "phase": "task_sample",
+        "iteration": 30,
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1085,
+        "ipc": 17246,
+        "ticks": [
+          5223,
+          5210
+        ]
+      },
+      {
+        "phase": "task_sample",
+        "iteration": 40,
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1085,
+        "ipc": 18933,
+        "ticks": [
+          6432,
+          6410
+        ]
+      },
+      {
+        "phase": "task_sample",
+        "iteration": 50,
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1085,
+        "ipc": 20823,
+        "ticks": [
+          7646,
+          7627
+        ]
+      },
+      {
+        "phase": "task_sample",
+        "iteration": 60,
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1085,
+        "ipc": 22912,
+        "ticks": [
+          8852,
+          8823
+        ]
+      },
+      {
+        "phase": "task_sample",
+        "iteration": 70,
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1085,
+        "ipc": 24902,
+        "ticks": [
+          10069,
+          10044
+        ]
+      },
+      {
+        "phase": "task_sample",
+        "iteration": 80,
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1085,
+        "ipc": 26803,
+        "ticks": [
+          11307,
+          11280
+        ]
+      },
+      {
+        "phase": "task_sample",
+        "iteration": 90,
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1085,
+        "ipc": 28634,
+        "ticks": [
+          12523,
+          12496
+        ]
+      },
+      {
+        "phase": "task_sample",
+        "iteration": 100,
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1085,
+        "ipc": 30400,
+        "ticks": [
+          13748,
+          13725
+        ]
+      },
+      {
+        "phase": "task_cycles",
+        "warmup": 10,
+        "rounds": 100,
+        "before": {
+          "free": 41190,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1085,
+          "ipc": 11533,
+          "ticks": [
+            1522,
+            1506
+          ]
+        },
+        "after": {
+          "free": 41190,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1085,
+          "ipc": 30504,
+          "ticks": [
+            13798,
+            13775
+          ]
+        }
+      },
+      {
+        "phase": "readback",
+        "boot": "tasks",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "endpoint_reuse",
+        "reopened_revision": 2,
+        "reclaimed": true
+      },
+      {
+        "phase": "complete",
+        "result": "pass",
+        "quick": false,
+        "perf": false
+      }
+    ]
+  },
+  "scale1_quick": {
+    "config": {
+      "phase": "start",
+      "scale": 1,
+      "quick": true,
+      "perf": false,
+      "kernel_sha256": "d31476630c2e9a685aeecbf4757d6ed6e32b50a878b79064a9241985be472b58",
+      "seed_sha256": "5ec90d0c652d9f1474bb083e74f3b7e9a0742e9eff6eeadffbd042b42c8fdffe",
+      "qemu": "QEMU emulator version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7)"
+    },
+    "counts": {
+      "start": 1,
+      "boot": 8,
+      "capture": 16,
+      "readback": 16,
+      "fsck": 5,
+      "edit_reboot": 1,
+      "restart": 3,
+      "interactions": 1,
+      "cross_page_document": 1,
+      "task_cycles": 1,
+      "endpoint_reuse": 1,
+      "complete": 1
+    },
+    "results": [
+      {
+        "phase": "boot",
+        "name": "edit-1",
+        "first_frame_seconds": 1.073,
+        "online_seconds": 1.0789,
+        "ready_seconds": 1.1813,
+        "unlocked_seconds": 1.1942
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-1",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "edit-1",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "boot",
+        "name": "read-1",
+        "first_frame_seconds": 1.0714,
+        "online_seconds": 1.0715,
+        "ready_seconds": 1.1756,
+        "unlocked_seconds": 1.1877
+      },
+      {
+        "phase": "readback",
+        "boot": "read-1",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "edit_reboot",
+        "cold_start_seconds": {
+          "n": 1,
+          "median": 1.194,
+          "p95": 1.1942,
+          "maximum": 1.1942
+        },
+        "samples": [
+          1.1942
+        ]
+      },
+      {
+        "phase": "boot",
+        "name": "recovery",
+        "first_frame_seconds": 1.0568,
+        "online_seconds": 1.063,
+        "ready_seconds": 1.171,
+        "unlocked_seconds": 1.1885
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "windowd",
+        "round": 1,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "mfs",
+        "round": 1,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "recovery",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "restart",
+        "service": "block",
+        "round": 1,
+        "unsaved_edit": true,
+        "recovered_revision": 2
+      },
+      {
+        "phase": "boot",
+        "name": "preferences",
+        "first_frame_seconds": 1.0788,
+        "online_seconds": 1.0853,
+        "ready_seconds": 1.1889,
+        "unlocked_seconds": 1.2064
+      },
+      {
+        "phase": "boot",
+        "name": "gestures",
+        "first_frame_seconds": 1.0733,
+        "online_seconds": 1.0834,
+        "ready_seconds": 1.1889,
+        "unlocked_seconds": 1.2032
+      },
+      {
+        "phase": "readback",
+        "boot": "gestures",
+        "note": "/home/micro/Documents/note-2.txt",
+        "revision": 1,
+        "bytes": 12,
+        "sha256": "6c0f412986ad057cde698e2b115dd7fd48c188a01c757003b5092c30632f65aa"
+      },
+      {
+        "phase": "readback",
+        "boot": "gestures",
+        "note": "/home/micro/Documents/note-2.txt",
+        "revision": 1,
+        "bytes": 12,
+        "sha256": "6c0f412986ad057cde698e2b115dd7fd48c188a01c757003b5092c30632f65aa"
+      },
+      {
+        "phase": "interactions",
+        "preferences_restored": true,
+        "three_button_navigation": true,
+        "duplicate_launch_merged": true,
+        "drag_moves": 24,
+        "cancelled_close": true,
+        "discarded_edit": true
+      },
+      {
+        "phase": "boot",
+        "name": "long-0",
+        "first_frame_seconds": 1.1513,
+        "online_seconds": 1.1631,
+        "ready_seconds": 1.2667,
+        "unlocked_seconds": 1.2871
+      },
+      {
+        "phase": "readback",
+        "boot": "long-0",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 7,
+        "bytes": 4491,
+        "sha256": "355ffd3a4c3d77ab36ccc0c92488afd8108a0b1d2fd31f150576c793cb66651c"
+      },
+      {
+        "phase": "readback",
+        "boot": "long-0",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 8,
+        "bytes": 4500,
+        "sha256": "08b0d7a7f2195b8cccd615d1608cca7ea988fb659c62e655b4939a0424429a81"
+      },
+      {
+        "phase": "boot",
+        "name": "long-1",
+        "first_frame_seconds": 1.1252,
+        "online_seconds": 1.1332,
+        "ready_seconds": 1.2383,
+        "unlocked_seconds": 1.2535
+      },
+      {
+        "phase": "readback",
+        "boot": "long-1",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 8,
+        "bytes": 4500,
+        "sha256": "08b0d7a7f2195b8cccd615d1608cca7ea988fb659c62e655b4939a0424429a81"
+      },
+      {
+        "phase": "cross_page_document",
+        "bytes": 4500,
+        "preview_limit": 4096,
+        "reboot_revision": 8
+      },
+      {
+        "phase": "boot",
+        "name": "tasks",
+        "first_frame_seconds": 1.2098,
+        "online_seconds": 1.2206,
+        "ready_seconds": 1.3274,
+        "unlocked_seconds": 1.3473
+      },
+      {
+        "phase": "task_cycles",
+        "warmup": 1,
+        "rounds": 2,
+        "before": {
+          "free": 42893,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1073,
+          "ipc": 7555,
+          "ticks": [
+            399,
+            404
+          ]
+        },
+        "after": {
+          "free": 42893,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1073,
+          "ipc": 7934,
+          "ticks": [
+            683,
+            687
+          ]
+        }
+      },
+      {
+        "phase": "readback",
+        "boot": "tasks",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "endpoint_reuse",
+        "reopened_revision": 2,
+        "reclaimed": true
+      },
+      {
+        "phase": "complete",
+        "result": "pass",
+        "quick": true,
+        "perf": false
+      }
+    ]
+  },
+  "performance": {
+    "config": {
+      "phase": "start",
+      "scale": 2,
+      "quick": false,
+      "perf": true,
+      "kernel_sha256": "708016cab77c7b4bc335382be0c5fb601e0ce0ef4168f4b5c39f6ac15dcacbc0",
+      "seed_sha256": "9aa669bbfe93394645b1a7179f373395fd41a83bbefa99553af3e4a181b5ecb6",
+      "qemu": "QEMU emulator version 10.1.0 (Debian 1:10.1.0+ds-5ubuntu2.7)"
+    },
+    "counts": {
+      "start": 1,
+      "boot": 1,
+      "idle": 1,
+      "task_timing": 1,
+      "fsck": 1,
+      "complete": 1
+    },
+    "results": [
+      {
+        "phase": "boot",
+        "name": "perf",
+        "first_frame_seconds": 1.1923,
+        "online_seconds": 1.1923,
+        "ready_seconds": 1.29,
+        "unlocked_seconds": 1.3079
+      },
+      {
+        "phase": "idle",
+        "duration": 60.001,
+        "before": {
+          "free": 41190,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1035,
+          "ipc": 11302,
+          "ticks": [
+            213,
+            213
+          ]
+        },
+        "after": {
+          "free": 41190,
+          "heap": 28753920,
+          "heap_total": 67108864,
+          "irq": 1035,
+          "ipc": 25514,
+          "ticks": [
+            10212,
+            10215
+          ]
+        },
+        "gpu_flushes": 1,
+        "full_screen_flushes": 0,
+        "dirty_pixels": 83080,
+        "qemu_cpu_seconds": 3.77,
+        "ipc_per_second": 236.86,
+        "irq_per_second": 0.0,
+        "nonfree_mib": 95.102
+      },
+      {
+        "phase": "task_timing",
+        "closed_ms": [
+          89.32,
+          44.72,
+          40.26,
+          48.82,
+          61.92,
+          62.25,
+          49.71,
+          42.92,
+          50.34,
+          44.99,
+          46.85,
+          49.99,
+          53.99,
+          47.93,
+          44.0,
+          51.18,
+          50.48,
+          47.94,
+          51.38,
+          54.7,
+          50.42,
+          45.01,
+          50.72,
+          48.94,
+          48.73,
+          41.62,
+          44.2,
+          43.22,
+          39.83,
+          54.0
+        ],
+        "live_ms": [
+          16.44,
+          14.96,
+          21.48,
+          14.57,
+          17.5,
+          16.21,
+          15.05,
+          16.93,
+          15.86,
+          14.96,
+          13.51,
+          19.42,
+          13.0,
+          12.99,
+          15.08,
+          14.39,
+          16.63,
+          19.52,
+          19.14,
+          9.57,
+          15.1,
+          15.44,
+          15.23,
+          14.9,
+          14.9,
+          19.85,
+          14.9,
+          14.91,
+          17.94,
+          17.52
+        ],
+        "closed": {
+          "n": 30,
+          "median": 48.88,
+          "p95": 62.25,
+          "maximum": 89.32
+        },
+        "live": {
+          "n": 30,
+          "median": 15.165,
+          "p95": 19.85,
+          "maximum": 21.48
+        }
+      },
+      {
+        "phase": "complete",
+        "result": "pass",
+        "quick": false,
+        "perf": true
+      }
+    ]
+  },
+  "additional_delivery_checks": {
+    "session": [
+      {
+        "phase": "boot",
+        "name": "offline",
+        "first_frame_seconds": 1.1694,
+        "online_seconds": 1.1695,
+        "ready_seconds": 1.2701,
+        "unlocked_seconds": 1.2879
+      },
+      {
+        "phase": "readback",
+        "boot": "offline",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 1,
+        "bytes": 15,
+        "sha256": "6973735acc8da1caea64e279a11b9aad622a3032a19b846b1570186603c5bbe4"
+      },
+      {
+        "phase": "readback",
+        "boot": "offline",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "readback",
+        "boot": "offline",
+        "note": "/home/micro/Documents/note-1.txt",
+        "revision": 2,
+        "bytes": 24,
+        "sha256": "db6f25717473e1de2cd484f35653f7416ec9d9c4ce0a2555f817970d08b2a173"
+      },
+      {
+        "phase": "session",
+        "offline": true,
+        "denied": [
+          "root",
+          "guest",
+          "testuser"
+        ],
+        "logout": "recovery",
+        "resumed": 2
+      },
+      {
+        "phase": "fsck",
+        "image": "session.img",
+        "result": "MFS1 clean generation=51 transactions=50 entries=36 used_blocks=1048"
+      },
+      {
+        "phase": "complete",
+        "result": "pass"
+      }
+    ],
+    "desktop_serial_regression": [
+      {
+        "arch": "aarch64",
+        "build": "pass",
+        "serial": "pass",
+        "desktop": "pass",
+        "serial_fsck": "clean",
+        "desktop_fsck": "clean"
+      },
+      {
+        "arch": "riscv64",
+        "build": "pass",
+        "serial": "pass",
+        "desktop": "pass",
+        "serial_fsck": "clean",
+        "desktop_fsck": "clean"
+      },
+      {
+        "arch": "x86_64",
+        "build": "pass",
+        "serial": "pass",
+        "desktop": "pass",
+        "serial_fsck": "clean",
+        "desktop_fsck": "clean"
+      }
+    ],
+    "unit_runs": [
+      {
+        "profile": "desktop",
+        "suite": "display",
+        "exit_code": "0",
+        "passed": "61",
+        "failed": "0",
+        "ignored": "0",
+        "filtered_out": "0"
+      },
+      {
+        "profile": "desktop",
+        "suite": "ring",
+        "exit_code": "0",
+        "passed": "1",
+        "failed": "0",
+        "ignored": "0",
+        "filtered_out": "0"
+      },
+      {
+        "profile": "mobile-1",
+        "suite": "display",
+        "exit_code": "0",
+        "passed": "61",
+        "failed": "0",
+        "ignored": "0",
+        "filtered_out": "0"
+      },
+      {
+        "profile": "mobile-1",
+        "suite": "ring",
+        "exit_code": "0",
+        "passed": "1",
+        "failed": "0",
+        "ignored": "0",
+        "filtered_out": "0"
+      },
+      {
+        "profile": "mobile-2",
+        "suite": "display",
+        "exit_code": "0",
+        "passed": "61",
+        "failed": "0",
+        "ignored": "0",
+        "filtered_out": "0"
+      },
+      {
+        "profile": "mobile-2",
+        "suite": "ring",
+        "exit_code": "0",
+        "passed": "1",
+        "failed": "0",
+        "ignored": "0",
+        "filtered_out": "0"
+      }
+    ]
+  },
+  "diagnostic_builds": {
+    "display": [
+      {
+        "scale": "1",
+        "stage": "baseline",
+        "width": "360",
+        "height": "800",
+        "checked_pixels": "288000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "24da1ff0e2bcb080105dd7e754aa233689831de5653e41f2fd414ee0c59a588c"
+      },
+      {
+        "scale": "1",
+        "stage": "right",
+        "width": "360",
+        "height": "800",
+        "checked_pixels": "288000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "24da1ff0e2bcb080105dd7e754aa233689831de5653e41f2fd414ee0c59a588c"
+      },
+      {
+        "scale": "1",
+        "stage": "bottom",
+        "width": "360",
+        "height": "800",
+        "checked_pixels": "288000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "24da1ff0e2bcb080105dd7e754aa233689831de5653e41f2fd414ee0c59a588c"
+      },
+      {
+        "scale": "1",
+        "stage": "zero",
+        "width": "360",
+        "height": "800",
+        "checked_pixels": "288000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "24da1ff0e2bcb080105dd7e754aa233689831de5653e41f2fd414ee0c59a588c"
+      },
+      {
+        "scale": "1",
+        "stage": "overflow",
+        "width": "360",
+        "height": "800",
+        "checked_pixels": "288000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "24da1ff0e2bcb080105dd7e754aa233689831de5653e41f2fd414ee0c59a588c"
+      },
+      {
+        "scale": "1",
+        "stage": "wide",
+        "width": "360",
+        "height": "800",
+        "checked_pixels": "288000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "24da1ff0e2bcb080105dd7e754aa233689831de5653e41f2fd414ee0c59a588c"
+      },
+      {
+        "scale": "1",
+        "stage": "bottom11",
+        "width": "360",
+        "height": "800",
+        "checked_pixels": "288000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "cac1637587dcd36afe961b983a6564938e342e8e457d235fcddfd906da305d7c"
+      },
+      {
+        "scale": "1",
+        "stage": "moved",
+        "width": "360",
+        "height": "800",
+        "checked_pixels": "288000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "2cf1118230f2acfd6ead3cb74e43f48b5a980e84d2502b775456b3fa0da927c2"
+      },
+      {
+        "scale": "1",
+        "stage": "erased",
+        "width": "360",
+        "height": "800",
+        "checked_pixels": "288000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "24da1ff0e2bcb080105dd7e754aa233689831de5653e41f2fd414ee0c59a588c"
+      },
+      {
+        "scale": "2",
+        "stage": "baseline",
+        "width": "720",
+        "height": "1600",
+        "checked_pixels": "1152000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "aa19965746f8cf01ae723374a45e7d8f579eced56e5ea7cdd901f2e297a01aca"
+      },
+      {
+        "scale": "2",
+        "stage": "right",
+        "width": "720",
+        "height": "1600",
+        "checked_pixels": "1152000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "aa19965746f8cf01ae723374a45e7d8f579eced56e5ea7cdd901f2e297a01aca"
+      },
+      {
+        "scale": "2",
+        "stage": "bottom",
+        "width": "720",
+        "height": "1600",
+        "checked_pixels": "1152000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "aa19965746f8cf01ae723374a45e7d8f579eced56e5ea7cdd901f2e297a01aca"
+      },
+      {
+        "scale": "2",
+        "stage": "zero",
+        "width": "720",
+        "height": "1600",
+        "checked_pixels": "1152000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "aa19965746f8cf01ae723374a45e7d8f579eced56e5ea7cdd901f2e297a01aca"
+      },
+      {
+        "scale": "2",
+        "stage": "overflow",
+        "width": "720",
+        "height": "1600",
+        "checked_pixels": "1152000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "aa19965746f8cf01ae723374a45e7d8f579eced56e5ea7cdd901f2e297a01aca"
+      },
+      {
+        "scale": "2",
+        "stage": "wide",
+        "width": "720",
+        "height": "1600",
+        "checked_pixels": "1152000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "aa19965746f8cf01ae723374a45e7d8f579eced56e5ea7cdd901f2e297a01aca"
+      },
+      {
+        "scale": "2",
+        "stage": "bottom11",
+        "width": "720",
+        "height": "1600",
+        "checked_pixels": "1152000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "02c34a78c71fc96cdccf83bbf83ca1f69a8138043eaa42b72acb092cde67bf10"
+      },
+      {
+        "scale": "2",
+        "stage": "moved",
+        "width": "720",
+        "height": "1600",
+        "checked_pixels": "1152000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "4b9b6ad4f37f475260cfdd249458214ad035ba03a5155414564992238f6923fa"
+      },
+      {
+        "scale": "2",
+        "stage": "erased",
+        "width": "720",
+        "height": "1600",
+        "checked_pixels": "1152000",
+        "wrong_pixels": "0",
+        "rgb_sha256": "aa19965746f8cf01ae723374a45e7d8f579eced56e5ea7cdd901f2e297a01aca"
+      }
+    ],
+    "input": [
+      {
+        "phase": "boot",
+        "name": "diagnostic",
+        "first_frame_seconds": 1.9705,
+        "online_seconds": 1.9865,
+        "ready_seconds": 2.0912,
+        "unlocked_seconds": 2.1218
+      },
+      {
+        "phase": "before",
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1017,
+        "ipc": 9770,
+        "ticks": [
+          336,
+          317
+        ]
+      },
+      {
+        "phase": "occupied",
+        "free": 40710,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1017,
+        "ipc": 10159,
+        "ticks": [
+          840,
+          816
+        ]
+      },
+      {
+        "phase": "retired",
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1017,
+        "ipc": 11572,
+        "ticks": [
+          2376,
+          2348
+        ]
+      },
+      {
+        "phase": "after",
+        "free": 41190,
+        "heap": 28753920,
+        "heap_total": 67108864,
+        "irq": 1017,
+        "ipc": 11782,
+        "ticks": [
+          2504,
+          2474
+        ]
+      },
+      {
+        "phase": "summary",
+        "full": 8,
+        "apps": 16,
+        "seventeenth_rejected": true,
+        "ninth_rejected": true,
+        "press_cancel": true,
+        "full_and_closed": 8,
+        "reused": true,
+        "home": true
+      },
+      {
+        "phase": "fsck",
+        "image": "probe.img",
+        "result": "MFS1 clean generation=38 transactions=37 entries=34 used_blocks=1014"
+      }
+    ]
+  }
+}

@@ -1,5 +1,25 @@
 # GUI profile
 
+The following desktop contract applies to the default build. The separate
+[Mobile 0.4 profile](mobile-0.4.md) supports 360×800 and 800×360 logical
+canvases at integer scale 1 or 2. It starts nine services. Windowd presents
+the lock screen before any application registers. The tablet provides one
+absolute pointer. The two bundled Mica clients, Editor and Reader, have
+separate sessions. Both use windowd's MicroUI controls for navigation, focus,
+scrolling and text layout. Home, notifications, settings and the keyboard
+live in windowd. See the [mobile ABI](abi.md#mobile-profile) for rotation
+and the private client protocol. The 企业应用 catalog launches signed
+[Mica apps](mobile-sdk.md) one at a time. Windowd owns the document picker,
+consent, write preview, revocation and all installation controls. Leaving
+the app ends the foreground grant.
+
+In 设置 → 电源, windowd shows background resource counters and controls for
+[freeze and reclaim](mobile-freeze.md), [leased transfers](mobile-jobs.md)
+and virtual suspend. The input poll interval increases from 2 ms to 12 ms
+after two seconds without input, then to 40 ms when dark. Screen off allows
+leased work to continue. Suspend first drains clients and syncs storage.
+Both paths wake to the lock screen.
+
 The GUI profile is enabled when the VirtIO-GPU, keyboard and tablet devices are
 present. It starts all `SERVICE_COUNT=13` resident services with ASIDs
 `0x20..0x2c`; the serial readiness mask remains `8/8`. The service-slot order
